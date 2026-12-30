@@ -9,10 +9,10 @@ import {
   SERVICES_ENV,
 } from '../test/fixtures';
 import { findCloudProvider, findInstallations, health, Installation } from './installations';
-import { imageVersion, podState } from './k8s';
-import { describeLeases, leaseNamespaces } from './leases';
+import { imageVersion, labelAddress, normalizeAddress,podState } from './k8s';
+import { describeLeases, leaseNamespaces, rolesOf } from './leases';
 import { parsePools } from './pools';
-import { describeService, whyNotHandled } from './services';
+import { describeService, UNKNOWN,whyNotHandled } from './services';
 
 function installationsWith(...envs: Record<string, string>[]): Installation[] {
   return findInstallations(
@@ -154,14 +154,14 @@ describe('describeLeases', () => {
     expect(leaderAfter(3)).toBe('node-1');
     // The clocks of the cluster and the browser can differ.
     expect(leaderAfter(-30)).toBe('node-1');
-    expect(leaderAfter(30)).toBe('node-1');
+    expect(leaderAfter(30)).toBeUndefined();
     expect(leaderAfter(120)).toBeUndefined();
   });
 
   it('ignores a lease without a holder', () => {
     const unheld = lease('plndr-cp-lock', '');
     const [info] = describeLeases([unheld], installationsWith({ cp_enable: 'true' }), [], now);
-    expect(info).toMatchObject({ role: 'Control plane', leader: undefined });
+    expect(info).toMatchObject({ state: 'expired', leader: undefined });
   });
 
   it('finds renamed leases, also in another namespace', () => {
@@ -173,7 +173,7 @@ describe('describeLeases', () => {
     });
     expect(leaseNamespaces(installations, [])).toEqual(['kube-system', 'locks']);
     const leases = [lease('api', 'node-1', { namespace: 'locks' }), lease('lb', 'node-2')];
-    expect(describeLeases(leases, installations, [], now).map(({ role }) => role)).toEqual([
+    expect(describeLeases(leases, installations, [], now).flatMap(rolesOf)).toEqual([
       'Control plane',
       'Services',
     ]);
@@ -193,8 +193,8 @@ describe('describeLeases', () => {
       lease('unrelated', 'node-2', { namespace: 'apps' }),
     ];
     expect(describeLeases(leases, installations, services, now)).toMatchObject([
-      { role: 'Service apps/web', leader: 'node-1' },
-      { role: 'Service apps/api', leader: 'node-2' },
+      { consumers: [{ role: 'Service apps/web' }], leader: 'node-1' },
+      { consumers: [{ role: 'Service apps/api' }], leader: 'node-2' },
     ]);
   });
 
@@ -250,5 +250,164 @@ describe('small helpers', () => {
     expect(podState(pod('a', container))).toBe('Running');
     expect(podState(pod('a', container, { ready: false }))).toBe('CrashLoopBackOff');
     expect(podState({ metadata: { name: 'a' } })).toBe('Unknown');
+  });
+});
+
+describe('installation and election boundaries', () => {
+  it('keeps all consumers on a shared lock, regardless of Service order', () => {
+    const combined = installationsWith({
+      ...SERVICES_ENV,
+      cp_enable: 'true',
+      svc_leasename: 'plndr-cp-lock',
+    });
+    const l = lease('plndr-cp-lock', 'node-1');
+    const [info] = describeLeases([l], combined, [], Date.now());
+    expect(rolesOf(info)).toEqual(['Control plane', 'Services']);
+    const perService = installationsWith({ ...SERVICES_ENV, svc_election: 'true' });
+    const services = ['a', 'b'].map(name =>
+      describeService(
+        service(name, { annotations: { 'kube-vip.io/leaseName': 'kube-system/plndr-cp-lock' } }),
+        perService
+      )
+    );
+    for (const list of [services, [...services].reverse()]) {
+      const [shared] = describeLeases([l], perService, list, Date.now());
+      expect(rolesOf(shared)).toEqual(['Service apps/a', 'Service apps/b']);
+    }
+    const [late] = describeLeases([l], combined, [], Date.now() + 30000);
+    expect(late.state).toBe('overdue');
+    expect(late.leader).toBeUndefined();
+    expect(describeLeases([l], combined, [], Date.now() + 90000)[0].state).toBe('expired');
+  });
+  it('only looks for Service elections within the matching installation', () => {
+    const installs = installationsWith(
+      { ...SERVICES_ENV, svc_election: 'true', svc_namespace: 'a' },
+      { ...SERVICES_ENV, svc_namespace: 'b' }
+    );
+    const services = ['a', 'b'].map(namespace =>
+      describeService(service('web', { namespace }), installs)
+    );
+    expect(leaseNamespaces(installs, services)).toEqual(['a', 'kube-system']);
+  });
+  it.each(['bgp_enable', 'vip_routingtable'])(
+    'ignores stale locks in %s unless elections are enabled',
+    mode => {
+      const locks = [lease('plndr-cp-lock', 'node-1'), lease('plndr-svcs-lock', 'node-2')];
+      const states = (enabled: boolean) =>
+        describeLeases(
+          locks,
+          installationsWith({
+            [mode]: 'true',
+            cp_enable: 'true',
+            svc_enable: 'true',
+            vip_leaderelection: String(enabled),
+          }),
+          [],
+          Date.now()
+        ).map(l => l.state);
+      expect(states(false)).toEqual(['unused', 'unused']);
+      expect(states(true)).toEqual(['held', 'held']);
+    }
+  );
+  it('does not use Kubernetes locks for etcd elections', () => {
+    const c = kubeVipContainer(SERVICES_ENV, { args: ['manager', '--leaderElectionType=etcd'] });
+    expect(
+      describeLeases(
+        [lease('plndr-svcs-lock', 'node-1')],
+        findInstallations([daemonSet('ds', c)], []),
+        [],
+        Date.now()
+      )[0].state
+    ).toBe('unused');
+  });
+  it('uses the fallback namespace only for unqualified static pod locks', () => {
+    const env = { cp_enable: 'true', cp_namespace: 'locks' };
+    const staticPods = (e: Record<string, string>) =>
+      findInstallations([], [pod('static', kubeVipContainer(e))]);
+    expect(leaseNamespaces(staticPods(env), [])).toContain('locks');
+    expect(leaseNamespaces(staticPods({ ...env, vip_leasename: 'custom/api' }), [])).toEqual([
+      'custom',
+      'kube-system',
+    ]);
+    expect(leaseNamespaces(installationsWith(env), [])).toEqual(['kube-system']);
+  });
+  it('adds on-demand leases for selected Services only', () => {
+    const selected = service('web', {
+      annotations: {
+        'kube-vip.io/forcePerServiceElection': 'true',
+        'kube-vip.io/leaseName': 'locks/web',
+      },
+    });
+    const installs = installationsWith({ ...SERVICES_ENV, per_service_election_on_demand: 'true' });
+    const all = [
+      selected,
+      service('other'),
+      service('ignored', {
+        annotations: {
+          'kube-vip.io/forcePerServiceElection': 'true',
+          'kube-vip.io/ignore': 'true',
+        },
+      }),
+    ].map(s => describeService(s, installs));
+    expect(leaseNamespaces(installs, all)).toEqual(['kube-system', 'locks']);
+    const locks = [
+      lease('plndr-svcs-lock', 'node-1'),
+      lease('web', 'node-2', { namespace: 'locks' }),
+    ];
+    expect(describeLeases(locks, installs, all, Date.now()).flatMap(rolesOf)).toEqual([
+      'Services',
+      'Service apps/web',
+    ]);
+    expect(whyNotHandled(selected, installationsWith(SERVICES_ENV))).toMatch(/disabled/);
+  });
+  it('distinguishes external switches from explicit false without loading secrets', () => {
+    const c = kubeVipContainer(
+      {},
+      {
+        args: ['manager', '--services'],
+        env: [
+          { name: 'svc_enable', valueFrom: { configMapKeyRef: { name: 'flags', key: 'enabled' } } },
+        ],
+      }
+    );
+    const installs = findInstallations([daemonSet('ds', c)], []);
+    expect(whyNotHandled(service('web'), installs)).toBe(UNKNOWN);
+    expect(
+      whyNotHandled(service('skip', { annotations: { 'kube-vip.io/ignore': 'true' } }), installs)
+    ).toMatch(/ignore/);
+    expect(installs[0].settings.list()[0].source).toContain('ConfigMap flags');
+    const external = kubeVipContainer(
+      { svc_enable: 'true' },
+      { envFrom: [{ secretRef: { name: 'flags' } }] }
+    );
+    expect(whyNotHandled(service('web'), findInstallations([daemonSet('ds', external)], []))).toBe(
+      UNKNOWN
+    );
+  });
+  it('accepts mirror pods and excludes unrelated Jobs and ReplicaSets', () => {
+    const c = kubeVipContainer(SERVICES_ENV);
+    const job = pod('job', c);
+    job.metadata.ownerReferences = [{ kind: 'Job', name: 'generator' }];
+    job.status = { phase: 'Succeeded' };
+    const other = pod('other', c);
+    other.metadata.ownerReferences = [{ kind: 'ReplicaSet', name: 'other' }];
+    const mirror = pod('mirror', c);
+    mirror.metadata.ownerReferences = [];
+    mirror.metadata.annotations = { 'kubernetes.io/config.mirror': 'sample' };
+    expect(findInstallations([], [job, other])).toEqual([]);
+    expect(findInstallations([], [job, mirror, other])[0].pods).toEqual([mirror]);
+  });
+  it('compares equivalent IPv6 forms, keeps IPv4, and leaves hostnames untouched', () => {
+    const web = service('web', {
+      addresses: ['2001:db8::10', '192.0.2.1'],
+      annotations: {
+        'kube-vip.io/loadbalancerIPs':
+          '2001:0db8:0000:0000:0000:0000:0000:0010,192.0.2.1,2001:db8::11',
+      },
+    });
+    expect(describeService(web, []).missing).toEqual(['2001:db8::11']);
+    expect(labelAddress('20010db8000000000000000000000010')).toBe('2001:db8::10');
+    expect(normalizeAddress('lb.example.com')).toBe('lb.example.com');
+    expect(normalizeAddress('::::')).toBe('::::');
   });
 });

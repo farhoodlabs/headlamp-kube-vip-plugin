@@ -30,7 +30,7 @@ export default function DataErrors({ errors }: { errors: ResourceError[] }) {
               <StatusLabel status="error">
                 {error.status === 403 ? 'No permission' : 'Error'}
               </StatusLabel>{' '}
-              {describe(error)}
+              {describe(error)} {error.namespace && `(namespace ${error.namespace})`}
             </>
           ),
         }))}

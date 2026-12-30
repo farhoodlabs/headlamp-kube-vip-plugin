@@ -9,7 +9,6 @@
 import { K8s } from '@kinvolk/headlamp-plugin/lib';
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
-  CloudProvider,
   DEFAULT_NAMESPACE,
   findCloudProvider,
   findInstallations,
@@ -26,8 +25,8 @@ import {
   Service,
   unwrapKubeObject,
 } from './k8s';
-import { describeLeases, LeaseInfo, leaseNamespaces } from './leases';
-import { AddressPools, parsePools } from './pools';
+import { describeLeases, leaseNamespaces } from './leases';
+import { parsePools } from './pools';
 import { describeService, isLoadBalancer, LoadBalancerService } from './services';
 
 /** The lists the plugin loads, named as in Kubernetes RBAC rules. */
@@ -45,6 +44,7 @@ export interface ResourceError {
   /** HTTP status, when the API server answered. */
   status?: number;
   message: string;
+  namespace?: string;
 }
 
 interface LoadedList<T> {
@@ -53,7 +53,7 @@ interface LoadedList<T> {
   loading: boolean;
   /** A request is under way, so the items of some namespaces can still be missing. */
   fetching: boolean;
-  error: ResourceError | null;
+  errors: ResourceError[];
 }
 
 type ListResult = Iterable<unknown> & [unknown[] | null, Partial<ResourceError> | null];
@@ -61,7 +61,7 @@ type ListResult = Iterable<unknown> & [unknown[] | null, Partial<ResourceError> 
 /** Turns the result of a `useList` hook into unwrapped, typed items. */
 function useLoadedList<T>(
   resource: ResourceName,
-  result: ListResult & { isFetching: boolean }
+  result: ListResult & { isFetching: boolean; errors?: Partial<ResourceError>[] | null }
 ): LoadedList<T> {
   const [items, error] = result as ListResult;
   const unwrapped = useMemo(() => (items ?? []).map(unwrapKubeObject) as T[], [items]);
@@ -69,9 +69,14 @@ function useLoadedList<T>(
     items: unwrapped,
     loading: items === null && !error,
     fetching: result.isFetching,
-    error: error
-      ? { resource, status: error.status, message: error.message || 'Unknown error' }
-      : null,
+    errors: (result.errors?.length ? result.errors : error ? [error] : []).map(
+      ({ status, message, namespace }) => ({
+        resource,
+        status,
+        namespace,
+        message: message || 'Unknown error',
+      })
+    ),
   };
 }
 
@@ -113,7 +118,7 @@ export function useKubeVipInstallations(): KubeVipInstallations {
     [daemonSets.items, pods.items]
   );
 
-  const errors = [daemonSets, pods].flatMap(({ error }) => (error ? [error] : []));
+  const errors = [...daemonSets.errors, ...pods.errors];
   return {
     installed: installations.length > 0 || (errors.length > 0 ? null : false),
     installations,
@@ -123,12 +128,7 @@ export function useKubeVipInstallations(): KubeVipInstallations {
 }
 
 export interface KubeVipContextValue extends KubeVipInstallations {
-  cloudProvider: CloudProvider | null;
-  addressPools: AddressPools;
-  /** Every Service of type LoadBalancer, including those kube-vip does not handle. */
   services: LoadBalancerService[];
-  nodes: Node[];
-  leases: LeaseInfo[];
 }
 
 const KubeVipContext = createContext<KubeVipContextValue | null>(null);
@@ -147,24 +147,10 @@ const LEASE_POLL_MS = 10_000;
 export function KubeVipDataProvider({ children }: { children: React.ReactNode }) {
   const resources = K8s.ResourceClasses;
   const kubeVip = useKubeVipInstallations();
-  const { installations, installed } = kubeVip;
+  const { installations } = kubeVip;
   const complete = kubeVip.errors.length === 0;
 
-  const deployments = useLoadedList<Deployment>('deployments', resources.Deployment.useList());
   const allServices = useLoadedList<Service>('services', resources.Service.useList());
-  const nodes = useLoadedList<Node>('nodes', resources.Node.useList());
-
-  const cloudProvider = useMemo(() => findCloudProvider(deployments.items), [deployments.items]);
-  const poolSource = cloudProvider?.configMap ?? { namespace: DEFAULT_NAMESPACE, name: 'kubevip' };
-  // As a list, because a ConfigMap that does not exist is an empty result and not an error.
-  const configMaps = useLoadedList<ConfigMap>(
-    'configmaps',
-    resources.ConfigMap.useList({
-      namespace: poolSource.namespace,
-      fieldSelector: `metadata.name=${poolSource.name}`,
-    })
-  );
-
   const services = useMemo(
     () =>
       allServices.items
@@ -173,6 +159,20 @@ export function KubeVipDataProvider({ children }: { children: React.ReactNode })
     [allServices.items, installations, complete]
   );
 
+  const value = {
+    ...kubeVip,
+    services,
+    loading: useFirstLoad([allServices, { loading: kubeVip.loading, fetching: false }]),
+    errors: [...kubeVip.errors, ...allServices.errors],
+  };
+  return <KubeVipContext.Provider value={value}>{children}</KubeVipContext.Provider>;
+}
+
+/** Subscribe only to the data a route displays. Headlamp shares the cached lists. */
+export function useLeadership() {
+  const ctx = useKubeVipContext();
+  const { installations, services } = ctx;
+  const resources = K8s.ResourceClasses;
   const namespaces = useMemo(
     () => leaseNamespaces(installations, services),
     [installations, services]
@@ -192,19 +192,47 @@ export function KubeVipDataProvider({ children }: { children: React.ReactNode })
     [allLeases.items, installations, services, leasesLoadedAt]
   );
 
-  const lists = [deployments, configMaps, allServices, nodes, allLeases];
-  // Not memoized: this component only renders again when one of the lists changed.
-  const value: KubeVipContextValue = {
-    installed,
-    installations,
-    cloudProvider,
-    addressPools: parsePools(configMaps.items[0]?.data),
-    services,
-    nodes: nodes.items,
+  return {
+    ...ctx,
     leases,
-    loading: useFirstLoad([...lists, { loading: kubeVip.loading, fetching: false }]),
-    errors: [...kubeVip.errors, ...lists.flatMap(({ error }) => (error ? [error] : []))],
+    loading: useFirstLoad([allLeases, { loading: ctx.loading, fetching: false }]),
+    errors: [...ctx.errors, ...allLeases.errors],
   };
+}
 
-  return <KubeVipContext.Provider value={value}>{children}</KubeVipContext.Provider>;
+export function useNodeData() {
+  const ctx = useLeadership();
+  const nodes = useLoadedList<Node>('nodes', K8s.ResourceClasses.Node.useList());
+  return {
+    ...ctx,
+    nodes: nodes.items,
+    loading: useFirstLoad([nodes, { loading: ctx.loading, fetching: false }]),
+    errors: [...ctx.errors, ...nodes.errors],
+  };
+}
+
+export function useConfiguration() {
+  const ctx = useLeadership();
+  const resources = K8s.ResourceClasses;
+  const deployments = useLoadedList<Deployment>('deployments', resources.Deployment.useList());
+  const cloudProvider = useMemo(() => findCloudProvider(deployments.items), [deployments.items]);
+  const poolSource = cloudProvider?.configMap ?? { namespace: DEFAULT_NAMESPACE, name: 'kubevip' };
+  const configMaps = useLoadedList<ConfigMap>(
+    'configmaps',
+    resources.ConfigMap.useList({
+      namespace: poolSource.namespace,
+      fieldSelector: `metadata.name=${poolSource.name}`,
+    })
+  );
+  const addressPools =
+    configMaps.errors.length || deployments.errors.length
+      ? null
+      : parsePools(configMaps.items[0]?.data);
+  return {
+    ...ctx,
+    cloudProvider,
+    addressPools,
+    loading: useFirstLoad([deployments, configMaps, { loading: ctx.loading, fetching: false }]),
+    errors: [...ctx.errors, ...deployments.errors, ...configMaps.errors],
+  };
 }

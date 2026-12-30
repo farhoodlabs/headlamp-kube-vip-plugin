@@ -4,6 +4,20 @@ Notable changes to the Headlamp kube-vip Plugin. The project follows [Semantic V
 
 ## Unreleased
 
+### Fixed
+
+- Overview and Nodes match each installation to its own leaders and VIPs, including shared locks and on-demand elections
+- Unused, overdue and expired locks no longer identify an active leader
+- Static pods use the configured fallback lease namespace and completed helper pods are excluded
+- Per-namespace errors and unavailable pool counts remain visible when permissions are limited
+- Settings supplied indirectly remain unknown where appropriate, and more kube-vip CLI flags are recognized
+- Equivalent IPv6 forms and encoded node labels resolve to one address
+
+### Changed
+
+- Services loads only workload discovery and Service data
+- Headlamp 0.41 or later is required for lease polling and complete list errors
+
 ## 1.1.0 — 2026-12-30
 
 ### Added

@@ -30,7 +30,7 @@ Recognise kube-vip by the last part of its container image, `kube-vip` or `kube-
 
 1. List the DaemonSets of all namespaces and keep those with such an image.
 2. List the pods of `kube-system` and of those DaemonSets' namespaces, and keep those with such an image.
-3. Group the pods by the DaemonSet that owns them. Those without one are static pods.
+3. Group the pods by the DaemonSet that owns them. Require a Node owner or mirror annotation for static pods. Ignore unrelated controllers and completed helper pods.
 
 Each group is an installation with its own settings. The cloud provider is found the same way among the Deployments.
 

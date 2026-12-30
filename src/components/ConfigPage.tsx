@@ -7,8 +7,8 @@ import {
   StatusLabel,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
-import { useKubeVipContext } from '../api/KubeVipDataContext';
-import { LeaseInfo } from '../api/leases';
+import { useConfiguration } from '../api/KubeVipDataContext';
+import { LeaseInfo, rolesOf } from '../api/leases';
 import { AddressPool } from '../api/pools';
 import { Setting } from '../api/settings';
 import DataErrors from './common/DataErrors';
@@ -36,12 +36,16 @@ const LEASE_COLUMNS: Column<LeaseInfo>[] = [
     width: 'auto',
   },
   { label: 'Namespace', value: ({ lease }) => lease.metadata.namespace ?? '—' },
-  { label: 'For', value: ({ role }) => role ?? 'Not in use' },
+  { label: 'For', value: info => rolesOf(info).join(', ') || 'Not in use' },
   {
     label: 'Leader',
     value: ({ leader }) => leader ?? '—',
-    render: ({ role, leader }) =>
-      role && !leader ? (
+    render: ({ state, leader, lease }) =>
+      state === 'overdue' ? (
+        <StatusLabel status="warning">
+          Renewal overdue (last holder {lease.spec?.holderIdentity})
+        </StatusLabel>
+      ) : state === 'expired' ? (
         <StatusLabel status="warning">Expired</StatusLabel>
       ) : (
         <NodeLink name={leader} />
@@ -59,17 +63,14 @@ const LEASE_COLUMNS: Column<LeaseInfo>[] = [
 
 export default function ConfigPage() {
   const { installed, installations, cloudProvider, addressPools, leases, loading, errors } =
-    useKubeVipContext();
+    useConfiguration();
   if (loading) return <Loader title="Loading configuration" />;
 
-  const relevantErrors = errors.filter(({ resource }) =>
-    ['daemonsets', 'pods', 'deployments', 'configmaps', 'leases'].includes(resource)
-  );
-  const { pools, options } = addressPools;
+  const { pools, options } = addressPools ?? { pools: [], options: [] };
 
   return (
     <>
-      <DataErrors errors={relevantErrors} />
+      <DataErrors errors={errors} />
       {installed === false && <NotInstalled />}
 
       {installations.map(({ key, name, namespace, settings }) => (
@@ -111,7 +112,14 @@ export default function ConfigPage() {
           {pools.length > 0 ? (
             <CompactTable columns={POOL_COLUMNS} data={pools} />
           ) : (
-            <NameValueTable rows={[{ name: 'Status', value: 'No address pools are set.' }]} />
+            <NameValueTable
+              rows={[
+                {
+                  name: 'Status',
+                  value: addressPools ? 'No address pools are set.' : 'Unavailable',
+                },
+              ]}
+            />
           )}
         </SectionBox>
       )}

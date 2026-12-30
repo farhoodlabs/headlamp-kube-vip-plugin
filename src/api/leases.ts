@@ -1,86 +1,125 @@
-/** Leader election: which leases kube-vip uses and which nodes hold them. */
-
+/** Match each lock to all its consumers, preserving installation identity. */
 import { DEFAULT_NAMESPACE, Installation } from './installations';
 import { Lease, objectKey } from './k8s';
-import { ANNOTATIONS, LoadBalancerService } from './services';
+import { ANNOTATIONS, LoadBalancerService, whyNotHandled } from './services';
 
 const CONTROL_PLANE_LEASE = 'plndr-cp-lock';
 const SERVICES_LEASE = 'plndr-svcs-lock';
-
-/** Allows for a browser clock that differs from the cluster's. */
 const CLOCK_TOLERANCE_MS = 60_000;
-
-export interface LeaseInfo {
-  lease: Lease;
-  /** What the holder leads, or null when no installation uses the lease. */
-  role: string | null;
-  /** The node that leads. Undefined when the lease expired or is unused. */
-  leader?: string;
-}
 
 export const CONTROL_PLANE_ROLE = 'Control plane';
 export const SERVICES_ROLE = 'Services';
 
-/** Key of a lease given as `name` or `namespace/name`. */
-function leaseKey(name: string, defaultNamespace: string): string {
-  return name.includes('/') ? name : `${defaultNamespace}/${name}`;
+interface Consumer {
+  installation: string;
+  role: string;
+  address?: string;
 }
 
-function usesServiceLeases(installations: Installation[]): boolean {
-  return installations.some(
-    ({ settings }) => settings.isOn('svc_enable') && settings.isOn('svc_election')
-  );
+export interface LeaseInfo {
+  lease: Lease;
+  consumers: Consumer[];
+  state: 'unused' | 'held' | 'overdue' | 'expired';
+  leader?: string;
 }
 
-function serviceLeaseKey({ service: { metadata } }: LoadBalancerService): string {
-  const name = metadata.annotations?.[ANNOTATIONS.lease] || `kubevip-${metadata.name}`;
-  return leaseKey(name, metadata.namespace ?? '');
+export function rolesOf({ consumers }: LeaseInfo): string[] {
+  return [...new Set(consumers.map(c => c.role))].sort();
 }
 
-/** What each lease in use is for, by its key. */
-function leaseRoles(
-  installations: Installation[],
-  services: LoadBalancerService[]
-): Map<string, string> {
-  const roles = new Map<string, string>();
-  for (const { settings, namespace } of installations) {
-    if (settings.isOn('cp_enable')) {
-      const name = settings.get('vip_leasename') ?? CONTROL_PLANE_LEASE;
-      roles.set(leaseKey(name, namespace), CONTROL_PLANE_ROLE);
-    }
-    if (settings.isOn('svc_enable') && !settings.isOn('svc_election')) {
-      const name = settings.get('svc_leasename') ?? SERVICES_LEASE;
-      roles.set(leaseKey(name, namespace), SERVICES_ROLE);
-    }
+function leaseKey(name: string, namespace: string): string {
+  return name.includes('/') ? name : `${namespace}/${name}`;
+}
+
+export function electionMode({ settings }: Installation, role: string) {
+  if (settings.get('leaderElectionType') === 'etcd') return 'etcd';
+  if (role === SERVICES_ROLE) {
+    if (settings.unknown('svc_election')) return 'unknown';
+    if (settings.isOn('svc_election')) return 'per-service';
   }
-  if (usesServiceLeases(installations)) {
-    for (const info of services.filter(({ notHandled }) => notHandled === null)) {
-      roles.set(serviceLeaseKey(info), `Service ${objectKey(info.service)}`);
+  if (settings.isOn('vip_arp') || settings.isOn('vip_wireguard')) return 'global';
+  if (
+    settings.unknown('vip_leaderelection') ||
+    settings.unknown('bgp_enable') ||
+    settings.unknown('vip_routingtable')
+  )
+    return 'unknown';
+  if (
+    (settings.isOn('bgp_enable') || settings.isOn('vip_routingtable')) &&
+    !settings.isOn('vip_leaderelection')
+  )
+    return 'none';
+  return 'global';
+}
+
+/** A shared lock can cover two reconcilers, or multiple Services. */
+function leaseRoles(installations: Installation[], services: LoadBalancerService[]) {
+  const roles = new Map<string, Consumer[]>();
+  function add(key: string, consumer: Consumer) {
+    const group = roles.get(key);
+    if (group) group.push(consumer);
+    else roles.set(key, [consumer]);
+  }
+  for (const installation of installations) {
+    const { settings, key, namespace, kind } = installation;
+    // A static pod has no service-account mount to supply the namespace.
+    const fallback = kind === 'Static pods' ? settings.get('cp_namespace') || namespace : namespace;
+    if (
+      settings.isOn('cp_enable') &&
+      electionMode(installation, CONTROL_PLANE_ROLE) === 'global' &&
+      !settings.unknown('vip_leasename')
+    ) {
+      const name = settings.get('vip_leasename') || CONTROL_PLANE_LEASE;
+      add(leaseKey(name, fallback), {
+        installation: key,
+        role: CONTROL_PLANE_ROLE,
+        address: settings.controlPlaneAddress,
+      });
+    }
+    if (!settings.isOn('svc_enable')) continue;
+    const mode = electionMode(installation, SERVICES_ROLE);
+    if (mode === 'global' && !settings.unknown('svc_leasename')) {
+      const name = settings.get('svc_leasename') || SERVICES_LEASE;
+      add(leaseKey(name, fallback), { installation: key, role: SERVICES_ROLE });
+    }
+    const onDemand =
+      settings.isOn('per_service_election_on_demand') && (mode === 'global' || mode === 'none');
+    if (mode !== 'per-service' && !onDemand) continue;
+    for (const { service } of services) {
+      const { metadata } = service;
+      if (onDemand && metadata.annotations?.[ANNOTATIONS.forceElection] !== 'true') continue;
+      if (whyNotHandled(service, [installation]) !== null) continue;
+      const name = metadata.annotations?.[ANNOTATIONS.lease] || `kubevip-${metadata.name}`;
+      add(leaseKey(name, metadata.namespace ?? ''), {
+        installation: key,
+        role: `Service ${objectKey(service)}`,
+      });
     }
   }
   return roles;
 }
 
-/** The namespaces that can hold a lease of kube-vip. */
 export function leaseNamespaces(
   installations: Installation[],
   services: LoadBalancerService[]
 ): string[] {
   const keys = leaseRoles(installations, services).keys();
   const namespaces = [
-    ...installations.map(({ namespace }) => namespace),
+    ...installations.map(i => i.namespace),
     ...[...keys].map(key => key.split('/')[0]),
   ];
-  return namespaces.length > 0 ? [...new Set(namespaces)].sort() : [DEFAULT_NAMESPACE];
+  return namespaces.length ? [...new Set(namespaces)].sort() : [DEFAULT_NAMESPACE];
 }
 
-function isHeld({ spec }: Lease, now: number): boolean {
-  if (!spec?.holderIdentity || !spec.renewTime) return false;
-  const expires = new Date(spec.renewTime).getTime() + (spec.leaseDurationSeconds ?? 0) * 1000;
-  return now < expires + CLOCK_TOLERANCE_MS;
+function renewalState({ spec }: Lease, now: number): LeaseInfo['state'] {
+  if (!spec?.holderIdentity || !spec.renewTime || !spec.leaseDurationSeconds) return 'expired';
+  const expires = Date.parse(spec.renewTime) + spec.leaseDurationSeconds * 1000;
+  if (now < expires) return 'held';
+  // A fast browser clock can make a healthy renewal look late. Show the last
+  // holder separately until the tolerance elapses, without claiming leadership.
+  return now < expires + CLOCK_TOLERANCE_MS ? 'overdue' : 'expired';
 }
 
-/** Picks kube-vip's leases, including the default ones it left behind, from all leases. */
 export function describeLeases(
   leases: Lease[],
   installations: Installation[],
@@ -89,9 +128,17 @@ export function describeLeases(
 ): LeaseInfo[] {
   const roles = leaseRoles(installations, services);
   return leases.flatMap(lease => {
-    const role = roles.get(objectKey(lease)) ?? null;
-    if (!role && ![CONTROL_PLANE_LEASE, SERVICES_LEASE].includes(lease.metadata.name)) return [];
-    const leader = role && isHeld(lease, now) ? lease.spec?.holderIdentity : undefined;
-    return [{ lease, role, leader }];
+    const consumers = roles.get(objectKey(lease)) ?? [];
+    if (!consumers.length && ![CONTROL_PLANE_LEASE, SERVICES_LEASE].includes(lease.metadata.name))
+      return [];
+    const state = consumers.length ? renewalState(lease, now) : 'unused';
+    return [
+      {
+        lease,
+        consumers,
+        state,
+        leader: state === 'held' ? lease.spec?.holderIdentity : undefined,
+      },
+    ];
   });
 }

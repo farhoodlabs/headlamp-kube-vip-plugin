@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Headlamp plugin that shows what kube-vip does in a cluster: health, leaders, virtual IP addresses, LoadBalancer Services, settings and address pools. Read-only: no cluster write operations.
 
 - **Plugin name**: `kube-vip` (ArtifactHub package `headlamp-kube-vip`)
-- **Target**: Headlamp >= v0.26
+- **Target**: Headlamp >= v0.41
 - **Data sources**: DaemonSets, Deployments, Services and Nodes of the cluster; Pods, Leases and the address pool ConfigMap in the namespaces of kube-vip
 - **Reference plugin**: `../headlamp-rook-plugin`
 

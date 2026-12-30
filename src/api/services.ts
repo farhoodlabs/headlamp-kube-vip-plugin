@@ -1,7 +1,7 @@
 /** Works out which Services kube-vip load-balances, and with which addresses. */
 
 import { Installation } from './installations';
-import { Service } from './k8s';
+import { normalizeAddress,Service } from './k8s';
 
 export const ANNOTATION_PREFIX = 'kube-vip.io/';
 export const ANNOTATIONS = {
@@ -10,6 +10,7 @@ export const ANNOTATIONS = {
   host: `${ANNOTATION_PREFIX}vipHost`,
   ignore: `${ANNOTATION_PREFIX}ignore`,
   lease: `${ANNOTATION_PREFIX}leaseName`,
+  forceElection: `${ANNOTATION_PREFIX}forcePerServiceElection`,
 } as const;
 
 const DEFAULT_CLASS = 'kube-vip.io/kube-vip-class';
@@ -44,11 +45,29 @@ function whyIgnoredBy({ settings }: Installation, service: Service): string | nu
   const usedClass = service.spec?.loadBalancerClass;
   const namespace = settings.get('svc_namespace');
 
-  if (!settings.isOn('svc_enable')) return 'Service load balancing is turned off in kube-vip';
+  if (settings.switchValue('svc_enable') === false)
+    return 'Service load balancing is turned off in kube-vip';
   if (namespace && namespace !== service.metadata.namespace) {
     return `kube-vip only watches the namespace ${namespace}`;
   }
-  if (usedClass && usedClass !== ownClass) return `Uses the load balancer class ${usedClass}`;
+  if (usedClass && !settings.unknown('lb_class_name') && usedClass !== ownClass)
+    return `Uses the load balancer class ${usedClass}`;
+  if (
+    settings.unknown('svc_enable') ||
+    settings.unknown('svc_namespace') ||
+    (usedClass
+      ? settings.unknown('lb_class_name')
+      : settings.unknown('lb_class_only') || settings.unknown('lb_class_legacy_handling'))
+  )
+    return UNKNOWN;
+  if (
+    service.metadata.annotations?.[ANNOTATIONS.forceElection] === 'true' &&
+    !settings.isOn('per_service_election_on_demand')
+  ) {
+    return settings.unknown('per_service_election_on_demand')
+      ? UNKNOWN
+      : 'On-demand Service elections are disabled';
+  }
   const needsClass =
     settings.isOn('lb_class_only') || !settings.isOn('lb_class_legacy_handling', true);
   if (!usedClass && needsClass) return `Does not use the load balancer class ${ownClass}`;
@@ -70,19 +89,21 @@ export function whyNotHandled(
     return `Has the annotation ${ANNOTATIONS.ignore}`;
   }
   // Where Services are on at all, the reason is more specific.
-  const active = installations.filter(({ settings }) => settings.isOn('svc_enable'));
+  const active = installations.filter(
+    ({ settings }) => settings.switchValue('svc_enable') !== false
+  );
   const reasons = (active.length > 0 ? active : installations).map(installation =>
     whyIgnoredBy(installation, service)
   );
   if (reasons.includes(null)) return null;
-  return complete ? reasons[0] ?? 'kube-vip was not found' : UNKNOWN;
+  return complete && !reasons.includes(UNKNOWN) ? reasons[0] ?? 'kube-vip was not found' : UNKNOWN;
 }
 
 function requestedAddresses({ metadata, spec }: Service): string[] {
   const requested = metadata.annotations?.[ANNOTATIONS.addresses] ?? spec?.loadBalancerIP ?? '';
   return requested
     .split(',')
-    .map(address => address.trim())
+    .map(address => normalizeAddress(address.trim()))
     .filter(address => address !== '' && address !== DHCP_ADDRESS);
 }
 
@@ -92,12 +113,12 @@ export function describeService(
   complete = true
 ): LoadBalancerService {
   const assigned = (service.status?.loadBalancer?.ingress ?? []).flatMap(({ ip, hostname }) =>
-    ip || hostname ? [ip || hostname!] : []
+    ip || hostname ? [ip ? normalizeAddress(ip) : hostname!] : []
   );
   return {
     service,
     notHandled: whyNotHandled(service, installations, complete),
-    assigned,
+    assigned: [...new Set(assigned)],
     missing: requestedAddresses(service).filter(address => !assigned.includes(address)),
     host: service.metadata.annotations?.[ANNOTATIONS.host],
   };

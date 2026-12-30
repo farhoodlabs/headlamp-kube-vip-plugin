@@ -3,6 +3,7 @@
 import { Loader, NameValueTable, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
 import { useKubeVipContext } from '../api/KubeVipDataContext';
+import { UNKNOWN } from '../api/services';
 import DataErrors from './common/DataErrors';
 import NotInstalled from './common/NotInstalled';
 import { HANDLED_COLUMNS, OTHER_COLUMNS } from './common/serviceColumns';
@@ -17,7 +18,9 @@ export default function ServicesPage() {
   );
   const handled = services.filter(({ notHandled }) => notHandled === null);
   const others = services.filter(({ notHandled }) => notHandled !== null);
-  const turnedOff = !installations.some(({ settings }) => settings.isOn('svc_enable'));
+  const turnedOff = installations.every(
+    ({ settings }) => settings.switchValue('svc_enable') === false
+  );
 
   return (
     <>
@@ -32,7 +35,9 @@ export default function ServicesPage() {
               rows={[
                 {
                   name: 'Status',
-                  value: turnedOff
+                  value: others.some(info => info.notHandled === UNKNOWN)
+                    ? UNKNOWN
+                    : turnedOff
                     ? 'Service load balancing is turned off in kube-vip (svc_enable).'
                     : 'No Service of type LoadBalancer is handled by kube-vip.',
                 },

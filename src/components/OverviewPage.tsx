@@ -8,8 +8,8 @@ import {
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
 import { health, Installation } from '../api/installations';
-import { useKubeVipContext } from '../api/KubeVipDataContext';
-import { CONTROL_PLANE_ROLE, LeaseInfo, SERVICES_ROLE } from '../api/leases';
+import { useConfiguration } from '../api/KubeVipDataContext';
+import { CONTROL_PLANE_ROLE, electionMode, LeaseInfo, SERVICES_ROLE } from '../api/leases';
 import DataErrors from './common/DataErrors';
 import { NamespacedLink, NodeLink, ObjectLink } from './common/links';
 import NotInstalled from './common/NotInstalled';
@@ -25,7 +25,8 @@ function Health({ workload }: { workload: { desired: number; ready: number } }) 
   );
 }
 
-function Switch({ on }: { on: boolean }) {
+function Switch({ on }: { on: boolean | undefined }) {
+  if (on === undefined) return <StatusLabel status="warning">Unknown</StatusLabel>;
   return <StatusLabel status={on ? 'success' : ''}>{on ? 'On' : 'Off'}</StatusLabel>;
 }
 
@@ -36,9 +37,21 @@ interface InstallationSectionProps {
 
 function InstallationSection({ installation, leases }: InstallationSectionProps) {
   const { kind, name, namespace, version, settings, pods } = installation;
-  const leaderOf = (role: string) => leases.find(lease => lease.role === role)?.leader;
-  const controlPlane = settings.isOn('cp_enable');
-  const services = settings.isOn('svc_enable');
+  const leaderOf = (role: string) => {
+    const mode = electionMode(installation, role);
+    if (mode === 'none') return 'No election';
+    if (mode === 'etcd') return 'External election (etcd)';
+    if (mode === 'unknown') return 'Unknown';
+    if (mode === 'per-service') return 'Elected per Service';
+    const lock = leases.find(l =>
+      l.consumers.some(c => c.installation === installation.key && c.role === role)
+    );
+    if (lock?.state === 'overdue')
+      return <StatusLabel status="warning">Renewal overdue</StatusLabel>;
+    return <NodeLink name={lock?.leader} />;
+  };
+  const controlPlane = settings.switchValue('cp_enable');
+  const services = settings.switchValue('svc_enable');
 
   return (
     <SectionBox title={name ?? `Static pods in ${namespace}`}>
@@ -57,7 +70,16 @@ function InstallationSection({ installation, leases }: InstallationSectionProps)
             ),
           },
           { name: 'Version', value: version },
-          { name: 'Mode', value: settings.modes.join(', ') || 'None set' },
+          {
+            name: 'Mode',
+            value:
+              settings.modes.join(', ') ||
+              (['vip_arp', 'bgp_enable', 'vip_routingtable', 'vip_wireguard'].some(name =>
+                settings.unknown(name)
+              )
+                ? 'Unknown'
+                : 'None set'),
+          },
           { name: 'Control plane load balancing', value: <Switch on={controlPlane} /> },
           {
             name: 'Control plane address',
@@ -66,17 +88,13 @@ function InstallationSection({ installation, leases }: InstallationSectionProps)
           },
           {
             name: 'Control plane leader',
-            value: <NodeLink name={leaderOf(CONTROL_PLANE_ROLE)} />,
+            value: leaderOf(CONTROL_PLANE_ROLE),
             hide: !controlPlane,
           },
           { name: 'Service load balancing', value: <Switch on={services} /> },
           {
             name: 'Services leader',
-            value: settings.isOn('svc_election') ? (
-              'Elected per Service'
-            ) : (
-              <NodeLink name={leaderOf(SERVICES_ROLE)} />
-            ),
+            value: leaderOf(SERVICES_ROLE),
             hide: !services,
           },
         ]}
@@ -88,7 +106,7 @@ function InstallationSection({ installation, leases }: InstallationSectionProps)
 
 export default function OverviewPage() {
   const { installed, installations, cloudProvider, addressPools, services, leases, ...state } =
-    useKubeVipContext();
+    useConfiguration();
   if (state.loading) return <Loader title="Loading kube-vip" />;
 
   const handled = services.filter(({ notHandled }) => notHandled === null);
@@ -119,7 +137,10 @@ export default function OverviewPage() {
                 ),
               },
               { name: 'Version', value: cloudProvider.version },
-              { name: 'Address pools', value: String(addressPools.pools.length) },
+              {
+                name: 'Address pools',
+                value: addressPools ? String(addressPools.pools.length) : 'Unavailable',
+              },
             ]}
           />
         </SectionBox>

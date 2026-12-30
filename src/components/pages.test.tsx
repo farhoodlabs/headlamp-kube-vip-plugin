@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pod } from '../api/k8s';
 import {
   ApiObjects,
+  CONTROL_PLANE_ENV,
   controlPlaneOnly,
   daemonSet,
   daysAgo,
@@ -11,6 +12,8 @@ import {
   lease,
   mixedInstall,
   PATHS,
+  service,
+  SERVICES_ENV,
   servicesOnly,
   withoutKubeVip,
 } from '../test/fixtures';
@@ -311,7 +314,7 @@ describe('ages', () => {
       ...controlPlaneOnly,
       [PATHS.leases()]: [lease('plndr-cp-lock', 'node-1', { renewed: secondsAgo(40) })],
     });
-    expect(cellsOf('plndr-cp-lock')[3]).toBe('node-1');
+    expect(cellsOf('plndr-cp-lock')[3]).toMatch(/Renewal overdue.*node-1/);
     expect(cellsOf('plndr-cp-lock')[5]).toMatch(/^4\ds/);
 
     await act(async () => {
@@ -359,5 +362,78 @@ describe.each(['light', 'dark'] as const)('in the %s theme', mode => {
     const link = (await screen.findAllByRole('link', { name: 'web' }))[0];
     const background = mode === 'dark' ? 'rgb(31, 31, 31)' : 'rgb(255, 255, 255)';
     expect(contrastRatio(getComputedStyle(link).color, background)).toBeGreaterThan(4.5);
+  });
+});
+
+describe('leadership and partial reads', () => {
+  function twoControllers() {
+    return {
+      ...withoutKubeVip,
+      [PATHS.daemonSets]: [
+        daemonSet('one', kubeVipContainer(CONTROL_PLANE_ENV)),
+        daemonSet(
+          'two',
+          kubeVipContainer({ ...CONTROL_PLANE_ENV, address: '192.0.2.11', vip_leasename: 'second' })
+        ),
+      ],
+      [PATHS.leases()]: [lease('second', 'node-2'), lease('plndr-cp-lock', 'node-1')],
+    };
+  }
+  it('matches each Overview section by installation', async () => {
+    await open(OverviewPage, twoControllers());
+    expect(rowValue('Control plane leader', section('one'))).toHaveTextContent('node-1');
+    expect(rowValue('Control plane leader', section('two'))).toHaveTextContent('node-2');
+  });
+  it('attributes only the address of each held lock', async () => {
+    await open(NodesPage, twoControllers());
+    expect(cellsOf('node-1')[6]).toBe('192.0.2.10');
+    expect(cellsOf('node-2')[6]).toBe('192.0.2.11');
+  });
+  it('loads only the lists needed for Services', async () => {
+    const api = await open(ServicesPage, servicesOnly);
+    expect(new Set(api.requests)).toEqual(
+      new Set([PATHS.daemonSets, PATHS.pods(), PATHS.services])
+    );
+  });
+  it('does not treat a missing pool permission as a zero count', async () => {
+    await open(OverviewPage, servicesOnly, { [PATHS.configMaps()]: 403 });
+    expect(rowValue('Address pools')).toHaveTextContent('Unavailable');
+  });
+  it('keeps configuration when the Service and pool lists fail', async () => {
+    await open(ConfigPage, servicesOnly, { [PATHS.services]: 403, [PATHS.configMaps()]: 403 });
+    expect(rowValue('services')).toHaveTextContent('No permission');
+    expect(rowValue('Status')).toHaveTextContent('Unavailable');
+    expect(rowValue('ARP mode')).toHaveTextContent('On');
+  });
+  it('names each forbidden namespace and preserves readable leases', async () => {
+    const objects = {
+      ...servicesOnly,
+      [PATHS.daemonSets]: [
+        daemonSet('kube-vip-ds', kubeVipContainer({ ...SERVICES_ENV, svc_election: 'true' })),
+      ],
+      [PATHS.services]: ['left', 'right'].map(namespace => service('api', { namespace })),
+    };
+    await open(ConfigPage, objects, { [PATHS.leases('left')]: 403, [PATHS.leases('right')]: 403 });
+    const errors = section('Some data could not be loaded');
+    expect(errors).toHaveTextContent('namespace left');
+    expect(errors).toHaveTextContent('namespace right');
+    expect(cellsOf('plndr-svcs-lock')[2]).toBe('Not in use');
+  });
+  it('does not call an external switch off', async () => {
+    const external = kubeVipContainer(
+      {},
+      {
+        env: [
+          { name: 'svc_enable', valueFrom: { configMapKeyRef: { name: 'flags', key: 'svc' } } },
+        ],
+      }
+    );
+    await open(ServicesPage, {
+      ...withoutKubeVip,
+      [PATHS.daemonSets]: [daemonSet('external', external)],
+      [PATHS.services]: [service('web')],
+    });
+    expect(document.body).not.toHaveTextContent('turned off');
+    expect(cellsOf('web')[3]).toMatch(/Unknown/);
   });
 });

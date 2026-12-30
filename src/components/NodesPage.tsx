@@ -2,9 +2,17 @@
 
 import { Loader, SectionBox, StatusLabel } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React, { useMemo } from 'react';
-import { isControlPlaneNode, isReady, Node, nodeInternalIP, Pod } from '../api/k8s';
-import { useKubeVipContext } from '../api/KubeVipDataContext';
-import { CONTROL_PLANE_ROLE } from '../api/leases';
+import {
+  isControlPlaneNode,
+  isReady,
+  labelAddress,
+  Node,
+  nodeInternalIP,
+  normalizeAddress,
+  Pod,
+} from '../api/k8s';
+import { useNodeData } from '../api/KubeVipDataContext';
+import { rolesOf } from '../api/leases';
 import DataErrors from './common/DataErrors';
 import { NodeLink, ObjectLink } from './common/links';
 import NotInstalled from './common/NotInstalled';
@@ -64,22 +72,27 @@ const COLUMNS: Column<NodeRow>[] = [
 ];
 
 export default function NodesPage() {
-  const { installed, installations, nodes, leases, services, loading, errors } =
-    useKubeVipContext();
+  const { installed, installations, nodes, leases, services, loading, errors } = useNodeData();
 
   const rows = useMemo<NodeRow[]>(() => {
     const pods = installations.flatMap(installation => installation.pods);
-    const controlPlaneAddresses = installations.flatMap(({ settings }) =>
-      settings.isOn('cp_enable') ? settings.controlPlaneAddress ?? [] : []
+    // A label can survive a transfer or missed renewal. Prefer the current lock.
+    const managed = new Set(
+      installations.flatMap(({ settings }) =>
+        settings.controlPlaneAddress ? [normalizeAddress(settings.controlPlaneAddress)] : []
+      )
     );
     return nodes
       .map(node => {
         const { name, labels } = node.metadata;
-        const leads = leases.flatMap(({ role, leader }) => (role && leader === name ? [role] : []));
-        const labelled = labels?.[HAS_IP_LABEL];
+        const held = leases.filter(l => l.leader === name);
+        const leads = [...new Set(held.flatMap(rolesOf))].sort();
+        const labelled = labelAddress(labels?.[HAS_IP_LABEL] ?? '');
         const addresses = [
-          ...(leads.includes(CONTROL_PLANE_ROLE) ? controlPlaneAddresses : []),
-          ...(labelled ? [labelled] : []),
+          ...held.flatMap(l =>
+            l.consumers.flatMap(c => (c.address ? [normalizeAddress(c.address)] : []))
+          ),
+          ...(labelled && !managed.has(labelled) ? [labelled] : []),
           ...services
             .filter(({ notHandled, host }) => notHandled === null && host === name)
             .flatMap(({ assigned }) => assigned),
@@ -96,12 +109,9 @@ export default function NodesPage() {
 
   if (loading) return <Loader title="Loading nodes" />;
 
-  const relevantErrors = errors.filter(({ resource }) =>
-    ['daemonsets', 'pods', 'services', 'nodes', 'leases'].includes(resource)
-  );
   return (
     <>
-      <DataErrors errors={relevantErrors} />
+      <DataErrors errors={errors} />
       {installed === false && <NotInstalled />}
       {rows.length > 0 && (
         <SectionBox title={`Nodes (${rows.length})`}>
