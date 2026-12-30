@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="One address in front of three nodes">
+  <rect width="128" height="128" rx="24" fill="#12304a"/>
+  <path d="M64 52v18M28 88V76a6 6 0 0 1 6-6h60a6 6 0 0 1 6 6v12M64 70v18" fill="none" stroke="#5fb0ee" stroke-width="5" stroke-linecap="round"/>
+  <rect x="28" y="24" width="72" height="28" rx="14" fill="#f2b84b"/>
+  <g fill="#12304a"><circle cx="48" cy="38" r="4"/><circle cx="64" cy="38" r="4"/><circle cx="80" cy="38" r="4"/></g>
+  <g fill="#e8f3fc"><rect x="14" y="84" width="28" height="22" rx="5"/><rect x="50" y="84" width="28" height="22" rx="5"/><rect x="86" y="84" width="28" height="22" rx="5"/></g>
+</svg>

@@ -1,8 +1,8 @@
-# ADR 004: Comprehensive Component-Level Testing with Shared Helpers
+# ADR 004: Testing with Headlamp's Real Components
 
 **Status**: Accepted
 
-**Date**: 2026-03-05
+**Date**: 2026-03-05, revised 2026-12-30
 
 **Deciders**: Development Team
 
@@ -10,20 +10,18 @@
 
 ## Context
 
-The plugin has extensive test coverage including both unit tests (`k8s.ts`, `KubeVipDataContext`) and component render tests (`ConfigPage`, `NodesPage`, `OverviewPage`, `ServiceDetailSection`, `ServicesPage`). Component tests need to mock both Headlamp's API and CommonComponents.
-
-A shared `test-helpers.tsx` file provides fixture factories, and a `__mocks__/commonComponents.ts` file provides stub implementations of Headlamp's CommonComponents for render testing.
+Component tests used to replace Headlamp's components with simple stand-ins and the data context with prepared values. They all passed while the plugin could not find a Helm installation, waited forever for a request that failed, and showed an unreadable panel in the dark theme. None of that code ran in the tests.
 
 ---
 
 ## Decision
 
-Implement comprehensive component-level testing with two shared test infrastructure files:
+Tests render the pages inside Headlamp's real providers, components, hooks and themes. Only the network is faked:
 
-1. **`test-helpers.tsx`**: Shared fixture factories for creating test data (mock Services, Nodes, Pods, DaemonSets, ConfigMaps, Leases). Provides consistent test data across all test files.
-2. **`__mocks__/commonComponents.ts`**: Stub implementations of Headlamp CommonComponents (`SectionBox`, `SimpleTable`, `StatusLabel`, `NameValueTable`) that render as simple HTML elements for testing.
+- `src/test/harness.tsx` has `fakeApi()`, which serves Kubernetes objects by path or fails with a status code, and `renderPage()`.
+- `src/test/fixtures.ts` has the objects of whole clusters, one per way of installing kube-vip.
 
-All component tests render with a `KubeVipDataProvider` wrapper using mocked context values, verifying the component renders correct data from context.
+The rules in `src/api/` are tested as plain functions as well. CI enforces coverage thresholds.
 
 ---
 
@@ -31,29 +29,20 @@ All component tests render with a `KubeVipDataProvider` wrapper using mocked con
 
 ### Positive
 
-- ✅ Consistent test fixtures across all test files eliminate divergent test data
-- ✅ CommonComponents mocks enable render testing without the full Headlamp runtime
-- ✅ Comprehensive coverage of component rendering logic and context integration
-- ✅ Easy to add new component tests by reusing existing fixtures and mocks
+- ✅ Tests fail for wrong API paths, unhandled errors and wrong use of Headlamp's components
+- ✅ An update of the Headlamp SDK that breaks the plugin breaks the tests
 
 ### Negative
 
-- ⚠️ Mock maintenance burden when Headlamp's CommonComponents API changes
-- ⚠️ Test helpers may diverge from actual API shapes over time if not kept in sync
-
-These negatives are mitigated by type-checking test helpers against the actual interfaces, ensuring compile-time detection of API shape mismatches.
+- ⚠️ Tests depend on the markup of Headlamp's components, such as the `dl` of a `NameValueTable`
+- ⚠️ Loading Headlamp's components makes the first test of each file slower
 
 ---
 
 ## Alternatives Considered
 
-1. **Unit tests only** (no component rendering) — Rejected. Misses rendering bugs and context integration issues that only surface when components are mounted with real context values.
-
-2. **E2E tests only** — Rejected. Too slow for rapid development feedback and requires a running Headlamp instance with a connected cluster.
-
-3. **Inline mocks per test file** — Rejected. Leads to inconsistent and duplicated test setup across files, making it harder to maintain and update when APIs change.
-
-4. **Storybook for component testing** — Rejected. Additional tooling overhead is not justified for the scope of this plugin, and Storybook does not easily integrate with Headlamp's plugin component model.
+1. **Mocked components and context** — Rejected after it failed in practice, see above.
+2. **Only end-to-end tests** — Rejected. They need a running Headlamp and a cluster for each way of installing kube-vip.
 
 ---
 
@@ -61,4 +50,5 @@ These negatives are mitigated by type-checking test helpers against the actual i
 
 | Date | Change |
 | ---- | ------ |
-| 2026-03-05 | Initial decision recorded |
+| 2026-03-05 | Initial decision recorded: mocked components and shared helpers |
+| 2026-12-30 | Replaced by rendering the real components |

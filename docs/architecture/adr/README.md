@@ -21,8 +21,8 @@ This project uses the Nygard-style ADR format:
 | --- | ----- | ------ | ---- |
 | [001](001-react-context-state.md) | React Context for Centralized State | Accepted | 2026-03-05 |
 | [002](002-annotation-based-state.md) | Annotation-Based State Without CRDs | Accepted | 2026-03-05 |
-| [003](003-static-pod-discovery.md) | Static Pod Discovery with Label Selector Fallback | Accepted | 2026-03-05 |
-| [004](004-component-testing-strategy.md) | Comprehensive Component-Level Testing with Shared Helpers | Accepted | 2026-03-05 |
+| [003](003-static-pod-discovery.md) | Finding kube-vip by its Container Image | Accepted | 2026-12-30 |
+| [004](004-component-testing-strategy.md) | Testing with Headlamp's Real Components | Accepted | 2026-12-30 |
 
 ## Creating New ADRs
 

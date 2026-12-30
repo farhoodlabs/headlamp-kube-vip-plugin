@@ -1,46 +1,80 @@
+# Describes the latest released version. scripts/prepare-release.mjs updates the version,
+# date, changes, archive URL and checksum; the release workflow runs it.
 version: "1.0.2"
 name: headlamp-kube-vip
 displayName: kube-vip
-createdAt: "2026-03-04T00:00:00Z"
 description: >-
-  Headlamp plugin for kube-vip virtual IP and load balancer visibility.
-  Monitors kube-vip DaemonSet/pods, LoadBalancer services, nodes, IP pools,
-  and leader election. Read-only — no cluster write operations.
+  See what kube-vip does in your cluster from Headlamp: whether it is healthy, which node
+  leads, which virtual IP addresses it announces and which LoadBalancer Services it
+  handles, with its settings and address pools. Read-only.
+createdAt: "2026-04-15T04:00:46Z"
 license: Apache-2.0
-homeURL: https://github.com/privilegedescalation/headlamp-kube-vip-plugin
+category: networking
+logoPath: docs/logo.svg
+
+homeURL: https://github.com/farhoodlabs/headlamp-kube-vip-plugin
+
+install: |
+  ## Requirements
+
+  - [Headlamp](https://headlamp.dev) 0.26 or later
+  - [kube-vip](https://kube-vip.io) as a DaemonSet or as static pods
+  - Optional: the kube-vip cloud provider, for address pools
+
+  ## Headlamp desktop app
+
+  1. Open **Plugin Catalog** in the sidebar.
+  2. Turn off **Only official plugins** in the catalog's settings.
+  3. Search for **kube-vip**, choose **Install**, and restart Headlamp.
+
+  ## Headlamp in a cluster
+
+  Add the plugin to the Helm chart's plugin manager:
+
+  ```yaml
+  pluginsManager:
+    enabled: true
+    configContent: |
+      plugins:
+        - name: headlamp-kube-vip
+          source: https://artifacthub.io/packages/headlamp/headlamp-kube-vip/headlamp-kube-vip
+  ```
+
+  The [README](https://github.com/farhoodlabs/headlamp-kube-vip-plugin#readme) lists the permissions users need.
+
 keywords:
+  - headlamp
+  - kubernetes
   - kube-vip
   - virtual-ip
   - load-balancer
-  - headlamp
-  - kubernetes
+  - high-availability
+  - bgp
+  - arp
+
+maintainers:
+  - name: farhoodlabs
+    email: farhoodlabs@users.noreply.github.com
+
+provider:
+  name: farhoodlabs
+
 links:
-  - name: Source
-    url: https://github.com/privilegedescalation/headlamp-kube-vip-plugin
+  - name: GitHub
+    url: https://github.com/farhoodlabs/headlamp-kube-vip-plugin
+  - name: Issues
+    url: https://github.com/farhoodlabs/headlamp-kube-vip-plugin/issues
+  - name: Changelog
+    url: https://github.com/farhoodlabs/headlamp-kube-vip-plugin/blob/main/CHANGELOG.md
   - name: kube-vip
     url: https://kube-vip.io/
-maintainers:
-  - name: privilegedescalation
-    email: chris@farhood.org
-provider:
-  name: privilegedescalation
+
+changes:
+  - kind: fixed
+    description: The checksum in the ArtifactHub metadata matches the released archive
+
 annotations:
-  headlamp/plugin/archive-url: "https://github.com/privilegedescalation/headlamp-kube-vip-plugin/releases/download/v1.0.2/kube-vip-1.0.2.tar.gz"
+  headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-kube-vip-plugin/releases/download/v1.0.2/kube-vip-1.0.2.tar.gz"
   headlamp/plugin/archive-checksum: sha256:cb6b8b6d93a41c129304c57ed705cdafbcb4d6e7511ce5bad0aa05d5762c3fbf
   headlamp/plugin/version-compat: ">=0.26"
-  headlamp/plugin/distro-compat: "in-cluster"
-changes:
-  - kind: changed
-    description: "Fix ArtifactHub checksum for v1.0.0 release tarball"
-  - kind: added
-    description: "v1.0.0 stable release"
-  - kind: changed
-    description: "Bump version from 0.1.5 to 1.0.0"
-  - kind: changed
-    description: "Add missing devDependencies: @mui/material, @types/react, @types/react-dom, notistack; pin vitest to ^3.2.4"
-  - kind: changed
-    description: "Extend Renovate config from org-level preset"
-  - kind: changed
-    description: "Add pinDigests for GitHub Actions SHA pinning"
-  - kind: changed
-    description: "Add dual-approval caller workflow"
+  headlamp/plugin/distro-compat: "in-cluster,web,app"

@@ -4,26 +4,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Headlamp plugin for kube-vip virtual IP and load balancer visibility. Read-only — monitors kube-vip DaemonSet/pods, LoadBalancer services, nodes, IP pools, and leader election. No cluster write operations.
+Headlamp plugin that shows what kube-vip does in a cluster: health, leaders, virtual IP addresses, LoadBalancer Services, settings and address pools. Read-only: no cluster write operations.
 
-- **Plugin name**: `kube-vip`
+- **Plugin name**: `kube-vip` (ArtifactHub package `headlamp-kube-vip`)
 - **Target**: Headlamp >= v0.26
-- **Data sources**: kube-vip DaemonSet/pods in `headlamp`, Services (type:LoadBalancer), Nodes, Leases, `kubevip` ConfigMap
-- **Reference plugin**: `../headlamp-polaris-plugin`
+- **Data sources**: DaemonSets, Deployments, Services and Nodes of the cluster; Pods, Leases and the address pool ConfigMap in the namespaces of kube-vip
+- **Reference plugin**: `../headlamp-rook-plugin`
 
 ## Commands
 
+Use pnpm (version in `package.json`). npm ignores the lockfile and the security overrides.
+
 ```bash
-npm start          # dev server with hot reload
-npm run build      # production build
-npm run package    # package for headlamp
-npm run tsc        # TypeScript type check (no emit)
-npm run lint       # ESLint
-npm run lint:fix   # ESLint with auto-fix
-npm run format     # Prettier write
-npm run format:check # Prettier check
-npm test           # vitest run
-npm run test:watch # vitest watch mode
+pnpm start                  # dev server with hot reload
+pnpm run build              # production build
+pnpm run package            # package for Headlamp
+pnpm run tsc                # TypeScript type check (no emit)
+pnpm run lint               # ESLint, no warnings allowed
+pnpm run lint:fix           # ESLint with auto-fix
+pnpm run format             # Prettier write
+pnpm run format:check       # Prettier check
+pnpm test                   # vitest run
+pnpm run test:coverage      # vitest with the coverage thresholds CI enforces
+pnpm run validate:artifacthub
+pnpm run audit:ci
 ```
 
 All tests and `tsc` must pass before committing.
@@ -32,62 +36,56 @@ All tests and `tsc` must pass before committing.
 
 ```
 src/
-├── index.tsx                         # Plugin entry: registerRoute, registerSidebarEntry, registerDetailsViewSection
-├── test-helpers.tsx                  # Shared test utilities and fixtures
+├── index.tsx                     # Plugin entry: the PAGES table, sidebar, routes, Service section
 ├── api/
-│   ├── k8s.ts                        # Types + helpers (Services, Nodes, Pods, DaemonSets, Leases, ConfigMaps)
-│   └── KubeVipDataContext.tsx        # Shared React context provider
-└── components/
-    ├── OverviewPage.tsx               # Dashboard: deployment status, cluster summary, VIP overview
-    ├── ServicesPage.tsx               # LoadBalancer services with VIP assignments and detail panel
-    ├── NodesPage.tsx                  # Nodes with kube-vip pod status and leader election
-    ├── ConfigPage.tsx                 # DaemonSet config, IP pools, leases, pod details
-    ├── ServiceDetailSection.tsx       # Injected into Headlamp Service detail view
-    └── __mocks__/
-        └── commonComponents.ts       # Test mocks for headlamp CommonComponents
+│   ├── k8s.ts                    # Types and helpers for Kubernetes objects and images
+│   ├── installations.ts          # Finds kube-vip workloads and the cloud provider
+│   ├── settings.ts               # kube-vip's settings from env and args; hides secrets
+│   ├── services.ts               # Which Services kube-vip handles, and their addresses
+│   ├── leases.ts                 # Which leases kube-vip uses and who holds them
+│   ├── pools.ts                  # Address pools in the cloud provider's ConfigMap
+│   └── KubeVipDataContext.tsx    # Loads the lists, shared provider, useKubeVipInstallations
+├── components/
+│   ├── OverviewPage.tsx, ServicesPage.tsx, NodesPage.tsx, ConfigPage.tsx
+│   ├── ServiceDetailSection.tsx  # Added to Headlamp's Service page
+│   └── common/                   # Tables, links, error and "not found" sections
+└── test/                         # fixtures.ts and harness.tsx
 ```
 
 ## Data flow
 
-`KubeVipDataContext.tsx` uses **two fetching strategies**:
+Everything is loaded with Headlamp's `K8s.ResourceClasses.*.useList()` hooks, which cache, share and watch the lists. Do not use `ApiProxy.request()` for data they can load. Leases are polled, because kube-vip renews them every few seconds.
 
-1. **Headlamp hooks** (`K8s.ResourceClasses.*.useList()`) — for Services and Nodes.
-2. **`ApiProxy.request()`** — for kube-vip DaemonSet, pods (with label selector fallback for static pods), cloud-provider pods, Leases, and the `kubevip` ConfigMap.
+The provider passes on `errors` per resource. Pages show them with `DataErrors` and keep showing what did load. `installed` is `null`, not `false`, when kube-vip could not be looked for.
 
-kube-vip uses **no CRDs**. All state comes from standard Kubernetes resources and `kube-vip.io/*` annotations on Services.
+## kube-vip facts the code relies on
 
-## Key constants (src/api/k8s.ts)
+kube-vip has **no CRDs**. Names and labels differ per installation method, so do not match on them:
 
-- Namespace: `headlamp`
-- DaemonSet name: `kube-vip-ds`
-- Cloud provider name: `kube-vip-cloud-provider`
-- ConfigMap name: `kubevip`
-- Annotation prefix: `kube-vip.io/`
-- Pod selector: `app.kubernetes.io/name=kube-vip-ds`
-- Cloud provider selector: `app=kube-vip-cloud-provider`
-- Metrics port: `2112`
+- The manifest creates the DaemonSet `kube-vip-ds`, the Helm chart `kube-vip` or any other name, and static pods have no labels. All run an image called `kube-vip`
+- Settings come from env vars or arguments: `cp_enable`, `svc_enable`, `svc_election`, `lb_class_only`, `vip_leasename`, …
+- Leases are in the namespace of the pods: `plndr-cp-lock` and `plndr-svcs-lock` unless renamed, or `kubevip-<service>` in the Service's namespace with `svc_election`
+- The address in use is in the Service's `status`. The annotation `kube-vip.io/loadbalancerIPs` is only the request
+- The cloud provider reads its pools from the ConfigMap in `KUBEVIP_NAMESPACE`/`KUBEVIP_CONFIG_MAP`, by default `kube-system/kubevip`. Its keys are `cidr-` or `range-`, followed by `global` or a namespace
 
 ## Code conventions
 
 - Functional React components only — no class components
 - All imports from `@kinvolk/headlamp-plugin/lib` and `@kinvolk/headlamp-plugin/lib/CommonComponents`
-- No additional UI libraries (no MUI direct imports, no Ant Design, etc.)
+- No additional UI libraries (no MUI direct imports, no Ant Design, etc.). The test harness is the exception
 - TypeScript strict mode — no `any`, use `unknown` + type guards at API boundaries
 - Context provider (`KubeVipDataProvider`) wraps each route component in `index.tsx`
-- Tests: vitest + @testing-library/react, mock with `vi.mock('@kinvolk/headlamp-plugin/lib', ...)`
-- `vitest.setup.ts` provides a spec-compliant `localStorage` shim for Node 22+ compatibility
+- Never show a kube-vip setting without `redact()`
+- The repository is public: no real host names, node names or addresses. Use `192.0.2.0/24` and `198.51.100.0/24`
 
 ## Testing
 
-Mock pattern for headlamp APIs:
-```typescript
-vi.mock('@kinvolk/headlamp-plugin/lib', () => ({
-  ApiProxy: { request: vi.fn().mockResolvedValue({ items: [] }) },
-  K8s: {
-    ResourceClasses: {
-      Service: { useList: vi.fn(() => [[], null]) },
-      Node: { useList: vi.fn(() => [[], null]) },
-    },
-  },
-}));
+vitest + @testing-library/react. Tests render Headlamp's real components and hooks; only the network is faked. Do not mock `CommonComponents` or the data context, which is how the plugin once shipped without ever finding a Helm installation.
+
+```tsx
+fakeApi(controlPlaneOnly, { [PATHS.leases()]: 403 });
+renderPage(<OverviewPage />);
+await screen.findByText(/You do not have permission/);
 ```
+
+`vitest.setup.ts` provides a `localStorage` shim, because Node 22+ has a global of its own that shadows jsdom's.

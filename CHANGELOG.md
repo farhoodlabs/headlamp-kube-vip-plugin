@@ -1,66 +1,76 @@
 # Changelog
 
-## [1.0.1] - 2026-06-17
+Notable changes to the Headlamp kube-vip Plugin. The project follows [Semantic Versioning](https://semver.org/).
 
-### Changed
-
-- Verify branch protection: trivial whitespace/doc update (PRI-1816)
-
-## [1.0.0] - 2026-03-24
+## Unreleased
 
 ### Added
 
-- Add missing devDependencies to align with reference plugin: `@mui/material`, `@types/react`, `@types/react-dom`, `notistack`
-- Pin `vitest` to `^3.2.4`
-- Add dual-approval caller workflow for CI
+- Services that kube-vip does not handle are listed separately, with the reason
+- The Overview shows each kube-vip installation, for example static pods for the control plane next to a DaemonSet for Services
+- Routing table and WireGuard modes are recognised, and settings given as arguments are read
+- Tables can be sorted, searched and filtered, and link to the pages of nodes, pods, Services and other resources
+- Pod status shows why a pod does not run, and how often it restarted
 
 ### Changed
 
-- Bump version from 0.1.5 to 1.0.0 (stable release)
-- Extend Renovate config from org-level preset
-- Add pinDigests for GitHub Actions SHA pinning
-
-## [0.1.3] - 2026-03-04
-
-### Fixed
-
-- Fix missing `useEffect` dependency array on Escape key listener in ServicesPage (re-registered every render)
-- Wrap `closePanel` in `useCallback` to stabilize effect dependencies
-- Fix invalid empty string `StatusLabel` status for non-kube-vip services (now uses `"info"`)
-- Add ARIA `role="dialog"`, `aria-modal`, and `aria-label` to service detail slide-in panel
-- Replace invalid `aria-label` on backdrop div with `role="presentation"`
-- Use `phaseToStatus()` for pod status in NodesPage instead of hardcoded check (Failed pods now correctly show error)
-- Remove unreachable `startsWith('kube-vip.io/has-ip=')` branch in `getNodeVipLabel` (label keys never contain `=`)
-- Simplify redundant lease lookup conditions in OverviewPage
-- Fix 46 ESLint indentation warnings across all source files
-
-## [0.1.2] - 2025-05-20
+- Data stays current by itself, so the Refresh button is gone
+- The name of a Service opens Headlamp's own page for it, which has a kube-vip section, instead of a separate panel
+- Browser tabs have readable titles
+- The repository moved to `farhoodlabs/headlamp-kube-vip-plugin`
 
 ### Fixed
 
-- Add `--allow-same-version` flag for idempotent release retries
-- Use `action-gh-release` instead of `gh` CLI for release creation
+- kube-vip is found when it was installed with the Helm chart, under another name, in another namespace or from a registry mirror
+- Services of another load balancer are no longer shown as handled by kube-vip
+- The address in use is shown instead of the one that was requested, with a warning when they differ
+- A node is no longer shown as leader because of a lease that expired or that kube-vip does not use
+- The cloud provider is found, and its address pools are read from the ConfigMap it uses
+- Address pools of a namespace are no longer shown as global
+- A failed or forbidden request is reported instead of looking like a missing kube-vip or loading forever
+- Service details are readable in the dark theme
 
-## [0.1.1] - 2025-05-20
+### Security
+
+- BGP passwords in kube-vip's settings are hidden
+
+## 1.0.2 — 2026-04-15
 
 ### Fixed
 
-- Remove redundant `mv` in release workflow
-- Move Node.js setup before `npm version` in release workflow
+- The checksum in the ArtifactHub metadata matches the released archive
 
-## [0.1.0] - 2025-05-20
+## 1.0.1 — 2026-04-15
 
-### Added
+No changes to the plugin.
 
-- Initial release
-- Overview dashboard with deployment status, VIP mode, leader election
-- LoadBalancer services page with VIP assignments and detail panel
-- Nodes page with kube-vip pod status and leader designation
-- Configuration page with DaemonSet config, IP pools, leases
-- Service detail section injected into native Headlamp Service views
+## 1.0.0 — 2026-03-24
 
-[1.0.0]: https://github.com/privilegedescalation/headlamp-kube-vip-plugin/compare/v0.1.5...v1.0.0
-[0.1.3]: https://github.com/privilegedescalation/headlamp-kube-vip-plugin/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/privilegedescalation/headlamp-kube-vip-plugin/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/privilegedescalation/headlamp-kube-vip-plugin/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/privilegedescalation/headlamp-kube-vip-plugin/releases/tag/v0.1.0
+First stable release, without changes to the plugin.
+
+## 0.1.5 — 2026-03-21
+
+No changes to the plugin.
+
+## 0.1.4 — 2026-03-19
+
+### Security
+
+- Updated `tar` and `undici`, which are used to build the plugin
+
+## 0.1.3 — 2026-03-04
+
+### Fixed
+
+- The Services page no longer registers its Escape key handler on every render
+- The status of Services without kube-vip annotations uses a valid colour
+- The Service panel is announced as a dialog by screen readers
+- Failed kube-vip pods are shown as errors on the Nodes page
+
+## 0.1.2 — 2026-03-04
+
+No changes to the plugin.
+
+## 0.1.1 — 2026-03-04
+
+First release: Overview, Services, Nodes and Configuration pages, and a section on Headlamp's Service page.

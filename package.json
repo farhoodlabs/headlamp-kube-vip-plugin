@@ -1,16 +1,16 @@
 {
   "name": "kube-vip",
   "version": "1.0.2",
-  "description": "Headlamp plugin for kube-vip virtual IP and load balancer visibility",
+  "description": "Shows the health, leaders, virtual IP addresses and Services of kube-vip in Headlamp",
   "repository": {
     "type": "git",
-    "url": "https://github.com/privilegedescalation/headlamp-kube-vip-plugin.git"
+    "url": "https://github.com/farhoodlabs/headlamp-kube-vip-plugin.git"
   },
   "bugs": {
-    "url": "https://github.com/privilegedescalation/headlamp-kube-vip-plugin/issues"
+    "url": "https://github.com/farhoodlabs/headlamp-kube-vip-plugin/issues"
   },
-  "homepage": "https://github.com/privilegedescalation/headlamp-kube-vip-plugin#readme",
-  "author": "privilegedescalation",
+  "homepage": "https://github.com/farhoodlabs/headlamp-kube-vip-plugin#readme",
+  "author": "farhoodlabs",
   "license": "Apache-2.0",
   "headlamp": {
     "extraDist": {
