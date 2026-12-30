@@ -12,18 +12,19 @@
 
 kube-vip does not define any Custom Resource Definitions. All kube-vip state is inferred from standard Kubernetes resources:
 
-- **DaemonSet status** indicates whether kube-vip is installed
-- **`kube-vip.io/*` annotations on Services** indicate VIP configuration (requested IP, interface, load balancer class)
-- **Lease holder identity** indicates leader election status
-- **ConfigMap data** contains IP pool configuration
-
-The plugin must extract kube-vip-specific state from these standard resources without relying on any custom APIs or CRDs.
+- **The containers of its DaemonSets and pods** have its settings in their environment and arguments
+- **`kube-vip.io/*` annotations on Services** have what was asked for, such as an address, and the node that announces it (`vipHost`)
+- **The status of Services** has the addresses in use
+- **Leases** have the leaders
+- **The cloud provider's ConfigMap** has the address pools
 
 ---
 
 ## Decision
 
-Parse kube-vip state entirely from annotations on standard Kubernetes resources and ConfigMap data. No CRDs are queried. Annotation parsing functions in `k8s.ts` extract VIP configuration from Service annotations (e.g., `kube-vip.io/vipAddress`, `kube-vip.io/loadbalancerIPs`). IP pool configuration is parsed from the `kubevip` ConfigMap via `parseIPPools()`. Leader election status is read from Lease `.spec.holderIdentity`.
+Derive kube-vip's state from these resources with plain functions in `src/api/`, following the rules in kube-vip's own source. No CRDs are queried.
+
+A Service counts as handled by kube-vip if kube-vip's settings say so: `svc_enable`, `svc_namespace`, the load balancer class settings and the `kube-vip.io/ignore` annotation. Being of type LoadBalancer is not enough, since a cluster can have another load balancer. Requested addresses are only shown as such, and a lease only makes a node the leader if kube-vip uses it and it has not expired.
 
 ---
 
@@ -61,3 +62,4 @@ These negatives are mitigated by defensive parsing with fallbacks for missing an
 | Date | Change |
 | ---- | ------ |
 | 2026-03-05 | Initial decision recorded |
+| 2026-12-30 | Settings decide which Services and leases belong to kube-vip |

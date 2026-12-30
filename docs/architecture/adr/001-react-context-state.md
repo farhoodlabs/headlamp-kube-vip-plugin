@@ -10,24 +10,15 @@
 
 ## Context
 
-The kube-vip plugin shares data across 4 page views (Overview, Services, Nodes, Config) and 1 detail view section (Service). Data comes from standard Kubernetes resources:
-
-- **Services** (via `useList()`)
-- **Nodes** (via `useList()`)
-- **DaemonSet** (via `ApiProxy.request()`)
-- **Pods** (with fallback, via `ApiProxy.request()`)
-- **Leases** (`coordination.k8s.io/v1`, via `ApiProxy.request()`)
-- **ConfigMap** (via `ApiProxy.request()`)
-
-The context exposes 12 fields: `kubeVipInstalled`, `daemonSetStatus`, `kubeVipPods`, `cloudProviderPods`, `loadBalancerServices`, `nodes`, `leases`, `ipPools`, `configMapData`, `kubeVipConfig`, `loading`, `error`, and `refresh`.
-
-The plugin uses dual-track fetching: Headlamp `useList()` for Services and Nodes, `ApiProxy.request()` for everything else.
+The plugin's pages show the same objects from different angles. For example, whether kube-vip handles a Service depends on the settings in its DaemonSet, and which node leads depends on those settings and the leases.
 
 ---
 
 ## Decision
 
-Use a single `KubeVipDataProvider` React Context wrapping all routes and the Service detail section registration. All kube-vip state is computed in the provider and made available to consumers via the `useKubeVipData()` hook.
+A single `KubeVipDataProvider` wraps each page. It loads every list with Headlamp's `useList()` hooks and derives the installations, Services, leases and address pools from them. Pages read the result with `useKubeVipContext()`.
+
+The section on Headlamp's Service page does not use the provider. It only needs to know the installations, so it calls `useKubeVipInstallations()`, which loads two lists instead of seven.
 
 ---
 
@@ -35,27 +26,24 @@ Use a single `KubeVipDataProvider` React Context wrapping all routes and the Ser
 
 ### Positive
 
-- ✅ Single fetch location eliminates duplicate API calls across views
-- ✅ Consistent data across all views at any point in time
-- ✅ Derived state (e.g., `ipPools` from ConfigMap) computed once in the provider
-- ✅ `refresh()` function updates everything in a single call
+- ✅ The rules for what belongs to kube-vip are in one place
+- ✅ Headlamp caches the lists and shares them between pages, and keeps them current with a watch
+- ✅ Each list reports its own error, so one failure does not hide the rest
 
 ### Negative
 
-- ⚠️ All consumers re-render on any change to any of the 12 fields
-- ⚠️ Complex provider component managing 12 fields and multiple fetch strategies
+- ⚠️ A page renders again when any list changes, including ones it does not show
+- ⚠️ Every page loads all lists, although it may show only some
 
-These negatives are mitigated by the fact that kube-vip state changes infrequently (VIP assignments and pool configurations are relatively stable), so unnecessary re-renders are rare in practice.
+Leases are polled every 10 seconds instead of watched, because kube-vip renews them every few seconds.
 
 ---
 
 ## Alternatives Considered
 
-1. **Per-page fetching** — Rejected. Would duplicate DaemonSet, ConfigMap, and Lease fetching across multiple pages, leading to redundant API calls and potential data inconsistency between views.
-
-2. **Multiple contexts** (e.g., separate contexts for pods, services, config) — Rejected. Data is heavily cross-referenced: `kubeVipInstalled` depends on the DaemonSet, pod discovery depends on labels from the DaemonSet, and IP pool utilization requires both ConfigMap data and Service annotations. Splitting contexts would require complex inter-context dependencies.
-
-3. **External state library** (e.g., Redux, Zustand) — Rejected. External state management libraries are not available in the Headlamp plugin runtime environment.
+1. **Per-page fetching** — Rejected. Every page needs the installations and most need the Services, so the rules would be repeated.
+2. **`ApiProxy.request()`** — Used at first for everything but Services and Nodes, and removed. It needed its own loading, error and refresh handling, and its errors were lost.
+3. **External state library** — Rejected. Headlamp's hooks already cache and share the data.
 
 ---
 
@@ -64,3 +52,4 @@ These negatives are mitigated by the fact that kube-vip state changes infrequent
 | Date | Change |
 | ---- | ------ |
 | 2026-03-05 | Initial decision recorded |
+| 2026-12-30 | All data is loaded with `useList()`; the Service section no longer uses the provider |

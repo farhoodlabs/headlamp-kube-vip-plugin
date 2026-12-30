@@ -1,36 +1,61 @@
 # Contributing
 
-Contributions are welcome! Please follow these guidelines.
+Contributions are welcome. Please open an issue before starting on a large change.
 
-## Development Setup
+## Development setup
+
+You need Node.js 22.13 or later. The [pnpm](https://pnpm.io/) version is set in `package.json`, and Corepack installs it. npm would ignore the lockfile and the security overrides.
 
 ```bash
-git clone https://github.com/privilegedescalation/headlamp-kube-vip-plugin.git
+git clone https://github.com/farhoodlabs/headlamp-kube-vip-plugin.git
 cd headlamp-kube-vip-plugin
-npm install
-npm start
+corepack enable pnpm
+pnpm install
+pnpm start          # rebuilds on change and loads the plugin into a local Headlamp
 ```
 
-## Before Submitting a PR
+Node.js 25 and later no longer include Corepack. Install it with `npm install -g corepack` first.
+
+## Before submitting
+
+CI runs these, and all of them have to pass:
 
 ```bash
-npm run tsc          # TypeScript type check
-npm run lint         # ESLint
-npm run format:check # Prettier
-npm test             # All tests must pass
+pnpm run tsc
+pnpm run lint
+pnpm run format:check
+pnpm run test:coverage
+pnpm run build
+pnpm run validate:artifacthub
+pnpm run audit:ci
 ```
 
-## Code Style
+## Conventions
 
-- TypeScript strict mode (no `any`)
-- Functional React components only
-- All UI from `@kinvolk/headlamp-plugin/lib/CommonComponents`
-- Tests with vitest + @testing-library/react
+- Follow Headlamp's [plugin development guide](https://headlamp.dev/docs/latest/development/plugins/). Use what Headlamp provides before writing your own.
+- Function components only, and no `any`.
+- Import from `@kinvolk/headlamp-plugin/lib` and `@kinvolk/headlamp-plugin/lib/CommonComponents`. Do not import Material UI or another component library directly.
+- Pages get their data from `useKubeVipContext()`.
+- Never show a setting of kube-vip without `redact()` in `src/api/settings.ts`.
+- Use documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) in tests and examples.
+- Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.
 
-## Commit Messages
+## Tests
 
-Use conventional commit format:
-- `feat:` new features
-- `fix:` bug fixes
-- `chore:` maintenance
-- `docs:` documentation
+Tests render Headlamp's real components, list hooks and themes. Only the network is faked: `fakeApi()` in [src/test/harness.tsx](src/test/harness.tsx) serves the objects from [src/test/fixtures.ts](src/test/fixtures.ts).
+
+```tsx
+fakeApi(controlPlaneOnly, { [PATHS.leases()]: 403 });
+renderPage(<OverviewPage />);
+await screen.findByText(/You do not have permission/);
+```
+
+## Releasing
+
+1. Make sure "Unreleased" in `CHANGELOG.md` lists what changed, under headings such as `### Added` and `### Fixed`. It becomes the changelog on ArtifactHub.
+2. Run the **Release** workflow with the version number. It tests and packages the plugin, tags it, creates the GitHub release and pushes a `release/vX.Y.Z` branch with the new ArtifactHub metadata.
+3. Open the pull request the workflow links to, and merge it. ArtifactHub lists the version within about half an hour.
+
+## License
+
+By contributing, you agree that your contributions are licensed under Apache-2.0.

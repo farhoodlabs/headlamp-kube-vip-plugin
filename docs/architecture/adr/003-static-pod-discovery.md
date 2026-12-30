@@ -1,8 +1,8 @@
-# ADR 003: Static Pod Discovery with Label Selector Fallback
+# ADR 003: Finding kube-vip by its Container Image
 
 **Status**: Accepted
 
-**Date**: 2026-03-05
+**Date**: 2026-03-05, revised 2026-12-30
 
 **Deciders**: Development Team
 
@@ -10,23 +10,29 @@
 
 ## Context
 
-kube-vip can be deployed in two ways:
+kube-vip can be installed in several ways, which agree on neither names nor labels:
 
-1. **DaemonSet deployment**: Pods are managed by a DaemonSet and have standard labels (e.g., `app: kube-vip`) that can be used for label-selector based discovery.
-2. **Static pod deployment**: Pod manifests are placed in `/etc/kubernetes/manifests/` on each node. Static pods do not have the same labels as DaemonSet-managed pods and follow the naming convention `kube-vip-<node-name>`.
+| Method | Workload | Label |
+| --- | --- | --- |
+| `kube-vip manifest daemonset` | DaemonSet `kube-vip-ds` | `app.kubernetes.io/name=kube-vip-ds` |
+| Helm chart | DaemonSet `kube-vip`, or any other name | `app.kubernetes.io/name=kube-vip`, or any other name |
+| Static pods | Pods `kube-vip-<node>` | None |
 
-The plugin needs to discover kube-vip pods regardless of the deployment method. The pod fetch uses a two-level fallback strategy: first try label-selector based discovery, then fall back to listing all pods in `kube-system` and filtering by name prefix.
+A cluster can use more than one, such as static pods for the control plane and a DaemonSet for Services.
+
+The plugin first looked for `kube-vip-ds` and its label. A Helm installation was therefore reported as missing. The fallback for static pods only ran when the request failed, not when it found nothing, so static pods were missed as well.
 
 ---
 
 ## Decision
 
-Implement a two-level pod discovery fallback:
+Recognise kube-vip by the last part of its container image, `kube-vip` or `kube-vip-iptables`:
 
-1. **Primary**: Fetch pods using label selector (matches DaemonSet-deployed kube-vip).
-2. **Fallback**: If the label-selector fetch fails or returns empty, list all pods in the `kube-system` namespace and filter by `name.startsWith('kube-vip')` (matches static pod naming convention).
+1. List the DaemonSets of all namespaces and keep those with such an image.
+2. List the pods of `kube-system` and of those DaemonSets' namespaces, and keep those with such an image.
+3. Group the pods by the DaemonSet that owns them. Those without one are static pods.
 
-This covers both deployment methods without requiring user configuration.
+Each group is an installation with its own settings. The cloud provider is found the same way among the Deployments.
 
 ---
 
@@ -34,28 +40,23 @@ This covers both deployment methods without requiring user configuration.
 
 ### Positive
 
-- ✅ Works with both DaemonSet and static pod deployments out of the box
-- ✅ No user configuration needed — deployment method is auto-detected
-- ✅ Automatic fallback is transparent to the user and other plugin components
+- ✅ Works for every installation method, name, namespace and registry mirror
+- ✅ Several installations are shown side by side
+- ✅ Pods are found even if the user may not list DaemonSets
 
 ### Negative
 
-- ⚠️ Fallback fetches all `kube-system` pods, which is a broader query than necessary
-- ⚠️ Name-prefix matching (`kube-vip`) is convention-dependent and could produce false positives if other pods share the prefix
-
-These negatives are mitigated by the fact that `kube-system` typically has a manageable number of pods, and the name prefix `kube-vip` is the standard convention used by the kube-vip project.
+- ⚠️ An image that was renamed is not recognised
+- ⚠️ Listing DaemonSets and Deployments in all namespaces needs a ClusterRole
+- ⚠️ Static pods outside `kube-system` are not found
 
 ---
 
 ## Alternatives Considered
 
-1. **Label selector only** — Rejected. Would miss static pod deployments entirely, leaving users who deploy kube-vip as static pods without visibility.
-
-2. **Name prefix only** — Rejected. Less efficient than label selector for DaemonSet deployments, as it requires listing all pods in the namespace rather than using server-side filtering.
-
-3. **User-configured discovery method** — Rejected. Adds unnecessary configuration burden for something that can be reliably auto-detected through the fallback strategy.
-
-4. **Node filesystem check for static pod manifests** — Rejected. Requires node-level filesystem access, which is not available to Headlamp plugins running in the browser.
+1. **Labels and names** — Rejected after it failed in practice, see above.
+2. **Listing the pods of the whole cluster** — Rejected. It would find static pods anywhere, but is slow in large clusters.
+3. **A setting for the name and namespace** — Rejected. The image can be recognised without one.
 
 ---
 
@@ -63,4 +64,5 @@ These negatives are mitigated by the fact that `kube-system` typically has a man
 
 | Date | Change |
 | ---- | ------ |
-| 2026-03-05 | Initial decision recorded |
+| 2026-03-05 | Initial decision recorded: label selector with a fallback to the name prefix |
+| 2026-12-30 | Replaced by recognising the container image |

@@ -1,83 +1,105 @@
-# headlamp-kube-vip-plugin
+# Headlamp kube-vip Plugin
 
-[![CI](https://github.com/privilegedescalation/headlamp-kube-vip-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/privilegedescalation/headlamp-kube-vip-plugin/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/headlamp-kube-vip)](https://artifacthub.io/packages/headlamp/headlamp-kube-vip/headlamp-kube-vip)
+[![CI](https://github.com/farhoodlabs/headlamp-kube-vip-plugin/actions/workflows/ci.yaml/badge.svg)](https://github.com/farhoodlabs/headlamp-kube-vip-plugin/actions/workflows/ci.yaml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-A [Headlamp](https://headlamp.dev/) plugin providing visibility into [kube-vip](https://kube-vip.io/) virtual IP and load balancer deployments.
+A [Headlamp](https://headlamp.dev/) plugin that shows what [kube-vip](https://kube-vip.io/) does in a cluster: whether it is healthy, which node leads, and which virtual IP addresses it announces. It only reads; it never changes anything in the cluster.
 
-## Features
+## What it adds
 
-- **Overview Dashboard** — Deployment status, VIP mode (ARP/BGP), leader election, cluster summary
-- **Services** — LoadBalancer services with VIP assignments, kube-vip annotations, egress status
-- **Nodes** — Cluster nodes with kube-vip pod status, leader designation, VIP labels
-- **Configuration** — DaemonSet config, IP address pools, leader election leases
-- **Service Detail Integration** — kube-vip details injected into native Headlamp Service detail views
+A **kube-vip** section in the sidebar:
 
-## Installation
+| Page | Shows |
+| --- | --- |
+| Overview | Each kube-vip installation with its health, version, mode (ARP, BGP, routing table, WireGuard), control plane address, leaders and pods, plus the cloud provider |
+| Services | The LoadBalancer Services kube-vip handles, with the address in use and the node that announces it, and why it leaves the others alone |
+| Nodes | Where kube-vip runs, what each node leads and which addresses it announces |
+| Configuration | kube-vip's settings, the cloud provider's address pools and the leader election leases. Passwords are hidden |
 
-Search for `kube-vip` in the Headlamp Plugin Manager (Settings → Plugins → Catalog).
-
-> See [Plugin Installation Policy](https://git.farh.net/privilegedescalation/privilegedescalation.com/wiki/Plugin-Installation-Policy) for approved installation methods.
-
+Headlamp's own page of a LoadBalancer Service gets a **kube-vip** section, if kube-vip handles the Service or it has `kube-vip.io/` annotations.
 
 ## Requirements
 
-- Headlamp >= v0.26
-- kube-vip deployed in `headlamp` (DaemonSet or static pod)
-- Optional: kube-vip-cloud-provider for IP pool management
+- Headlamp 0.26 or later
+- kube-vip as a DaemonSet in any namespace, from the Helm chart or a generated manifest, or as static pods in `kube-system`
+- Optional: the [kube-vip cloud provider](https://github.com/kube-vip/kube-vip-cloud-provider), for address pools
 
-## RBAC
+kube-vip is recognised by the name of its container image, so an image from a registry mirror works as long as it is still called `kube-vip`.
 
-This plugin is **read-only** and requires the following permissions:
+## Installing
 
-| Resource | API Group | Verbs |
-|----------|-----------|-------|
-| services | v1 | list, get, watch |
-| nodes | v1 | list, get, watch |
-| pods | v1 | list, get, watch |
-| daemonsets | apps/v1 | get |
-| leases | coordination.k8s.io | list, get, watch |
-| configmaps | v1 | get |
+### Headlamp desktop app
 
-## Architecture
+Open the Plugin Catalog and install **kube-vip**. The catalog lists only official plugins by default, so turn off "Only official plugins" in its settings first.
 
-```
-src/
-├── index.tsx                    # Plugin entry point
-├── api/
-│   ├── k8s.ts                   # Types and helper functions
-│   └── KubeVipDataContext.tsx   # React context provider
-└── components/
-    ├── OverviewPage.tsx          # Dashboard
-    ├── ServicesPage.tsx          # LoadBalancer services
-    ├── NodesPage.tsx             # Cluster nodes
-    ├── ConfigPage.tsx            # Configuration & IP pools
-    └── ServiceDetailSection.tsx  # Injected into Service detail view
+### Headlamp in a cluster
+
+Add the plugin to the plugin manager in the values of Headlamp's Helm chart:
+
+```yaml
+pluginsManager:
+  enabled: true
+  configContent: |
+    plugins:
+      - name: headlamp-kube-vip
+        source: https://artifacthub.io/packages/headlamp/headlamp-kube-vip/headlamp-kube-vip
 ```
 
-## Development
+### Permissions
 
-```bash
-npm install
-npm start          # dev server
-npm test           # run tests
-npm run tsc        # type check
-npm run lint       # ESLint
+The plugin acts with the permissions of the user who is signed in to Headlamp. It needs to read these resources:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: headlamp-kube-vip-reader
+rules:
+  - apiGroups: ["apps"]
+    resources: ["daemonsets", "deployments"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["services", "nodes"]
+    verbs: ["list", "watch"]
 ```
+
+Pods, leases and the ConfigMap with the address pools are only read in `kube-system` and in the namespaces kube-vip runs in, so a Role there is enough:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: headlamp-kube-vip-reader
+  namespace: kube-system
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "configmaps"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["list", "watch"]
+```
+
+If kube-vip elects a leader per Service (`svc_election`), it also needs `leases` in the namespaces of those Services.
+
+Anything the user may not read is reported on the page, and the rest still works.
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| "kube-vip Not Detected" | No kube-vip pods in headlamp namespace | Install kube-vip per https://kube-vip.io/docs/installation/ |
-| No IP pools shown | kubevip ConfigMap not found | Install kube-vip-cloud-provider |
-| Services show "Pending" VIP | No IP pool configured or pool exhausted | Add IP ranges to kubevip ConfigMap |
-| Leader shows "—" | No kube-vip leases found | Verify leader election is enabled (`vip_leaderelection=true`) |
+| Symptom | Likely cause |
+| --- | --- |
+| No **kube-vip** entry in the sidebar | The plugin is not installed, or the page needs a hard refresh |
+| "kube-vip was not found" | No DaemonSet and no pod in `kube-system` runs an image called `kube-vip` |
+| "Some data could not be loaded" | The named resource could not be read. Check the permissions above |
+| A Service is under "Other LoadBalancer Services" | The table says why, for example because `svc_enable` is off or the Service uses another load balancer class |
+| An address is "Pending" | No address was assigned. Set `kube-vip.io/loadbalancerIPs` on the Service, or install the cloud provider and give it a pool |
+| A leader is shown as "—" | No node holds a current lease. Without leader election, such as with BGP, every node announces the addresses |
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup and how releases are made, and [docs/architecture/adr](docs/architecture/adr/README.md) for the design decisions.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE) for details.
+[Apache-2.0](LICENSE)
