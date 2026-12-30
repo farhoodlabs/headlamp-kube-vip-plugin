@@ -1,11 +1,11 @@
 # Describes the latest released version. scripts/prepare-release.mjs updates the version,
 # date, changes, archive URL and checksum; the release workflow runs it.
-version: "1.1.0"
+version: "1.2.0"
 name: headlamp-kube-vip
 displayName: kube-vip
 description: >-
   See what kube-vip does in your cluster from Headlamp: whether it is healthy, which node leads, which virtual IP addresses it announces and which LoadBalancer Services it handles, with its settings and address pools. Read-only.
-createdAt: "2026-12-30T14:12:22Z"
+createdAt: "2026-12-30T15:09:04Z"
 license: Apache-2.0
 category: networking
 logoPath: docs/logo.svg
@@ -69,44 +69,26 @@ links:
 
 changes:
   - kind: added
-    description: Services that kube-vip does not handle are listed separately, with the reason
-  - kind: added
-    description: The Overview shows each kube-vip installation, for example static pods for the control plane next to a DaemonSet for Services
-  - kind: added
-    description: Routing table and WireGuard modes are recognised, and settings given as arguments are read
-  - kind: added
-    description: Tables can be sorted, searched and filtered, and link to the pages of nodes, pods, Services and other resources
-  - kind: added
-    description: Pod status shows why a pod does not run, and how often it restarted
+    description: Spanish translations for plugin pages, tables, Service details and errors, with English fallback
+  - kind: fixed
+    description: Overview and Nodes match each installation to its own leaders and VIPs, including shared locks and on-demand elections
+  - kind: fixed
+    description: Unused, overdue and expired locks no longer identify an active leader
+  - kind: fixed
+    description: Static pods use the configured fallback lease namespace and completed helper pods are excluded
+  - kind: fixed
+    description: Per-namespace errors and unavailable pool counts remain visible when permissions are limited
+  - kind: fixed
+    description: Settings supplied indirectly remain unknown where appropriate, and more kube-vip CLI flags are recognized
+  - kind: fixed
+    description: Equivalent IPv6 forms and encoded node labels resolve to one address
   - kind: changed
-    description: Data stays current by itself, so the Refresh button is gone
+    description: Services loads only workload discovery and Service data
   - kind: changed
-    description: The name of a Service opens Headlamp's own page for it, which has a kube-vip section, instead of a separate panel
-  - kind: changed
-    description: Browser tabs have readable titles
-  - kind: changed
-    description: The repository moved to `farhoodlabs/headlamp-kube-vip-plugin`
-  - kind: fixed
-    description: kube-vip is found when it was installed with the Helm chart, under another name, in another namespace or from a registry mirror
-  - kind: fixed
-    description: Services of another load balancer are no longer shown as handled by kube-vip
-  - kind: fixed
-    description: The address in use is shown instead of the one that was requested, with a warning when they differ
-  - kind: fixed
-    description: A node is no longer shown as leader because of a lease that expired or that kube-vip does not use
-  - kind: fixed
-    description: The cloud provider is found, and its address pools are read from the ConfigMap it uses
-  - kind: fixed
-    description: Address pools of a namespace are no longer shown as global
-  - kind: fixed
-    description: A failed or forbidden request is reported instead of looking like a missing kube-vip or loading forever
-  - kind: fixed
-    description: Service details are readable in the dark theme
-  - kind: security
-    description: BGP passwords in kube-vip's settings are hidden
+    description: Headlamp 0.41 or later is required for lease polling and complete list errors
 
 annotations:
-  headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-kube-vip-plugin/releases/download/v1.1.0/kube-vip-1.1.0.tar.gz"
-  headlamp/plugin/archive-checksum: sha256:f1711312bc5c53558eaed65b3a72474b8c4d16e7351dd851e2f2bd792281e04b
+  headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-kube-vip-plugin/releases/download/v1.2.0/kube-vip-1.2.0.tar.gz"
+  headlamp/plugin/archive-checksum: sha256:d93a1bcd3fe1c413c81dcaaaf8db210d0be861f14def2c14bf62724929a294e4
   headlamp/plugin/version-compat: ">=0.41"
   headlamp/plugin/distro-compat: "in-cluster,web,app"
