@@ -4,6 +4,8 @@ Notable changes to the Headlamp kube-vip Plugin. The project follows [Semantic V
 
 ## Unreleased
 
+## 1.2.0 — 2026-12-30
+
 ### Added
 
 - Spanish translations for plugin pages, tables, Service details and errors, with English fallback
