@@ -8,13 +8,15 @@ import {
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React, { useMemo } from 'react';
 import { isReady, KubeObject, Pod, podRestarts, podState } from '../../api/k8s';
+import { useText } from '../../i18n';
+import { msg, Translate } from '../../messages';
 import { NodeLink, ObjectLink } from './links';
 
 export interface Column<T> {
   label: string;
   /** Used for sorting, searching and filtering, and shown unless `render` is given. */
-  value: (item: T) => string | number;
-  render?: (item: T) => React.ReactNode;
+  value: (item: T, t: Translate) => string | number;
+  render?: (item: T, t: Translate) => React.ReactNode;
   width?: string | number;
 }
 
@@ -31,7 +33,7 @@ export function Since({ date }: { date: string }) {
 export function ageColumn<T>(getObject: (item: T) => KubeObject): Column<T> {
   const created = (item: T) => getObject(item).metadata.creationTimestamp;
   return {
-    label: 'Age',
+    label: msg('Age'),
     value: item => -new Date(created(item) ?? 0).getTime(),
     render: item => <Since date={created(item) ?? ''} />,
     width: 'min-content',
@@ -45,66 +47,86 @@ interface TableProps<T> {
 
 /** A sortable table for the few rows of a section on a larger page. */
 export function CompactTable<T extends object>({ columns, data }: TableProps<T>) {
+  const t = useText();
   const tableColumns = useMemo(
     () =>
       columns.map(({ label, value, render, width }) => ({
-        label,
-        getter: render ?? value,
-        sort: (item: T) => value(item),
+        label: t(label),
+        getter: (item: T) => (render ?? value)(item, t),
+        sort: (item: T) => value(item, t),
         gridTemplate: width ?? 1,
       })),
-    [columns]
+    [columns, t]
   );
   return <SimpleTable columns={tableColumns} data={data} />;
 }
 
+// Headlamp memoizes headers by column ID. Subscribe inside the header so
+// changing the language also updates a table which is already mounted.
+function ColumnLabel({ label }: { label: string }) {
+  const t = useText();
+  return <>{t(label)}</>;
+}
+
 /** A table that can be sorted, searched and filtered, for pages that list everything. */
 export function FullTable<T extends object>({ columns, data }: TableProps<T>) {
+  const t = useText();
   const tableColumns = useMemo(
     () =>
       columns.map(({ label, value, render, width }) => {
         // A number that is rendered as something else is only there to sort by.
-        const searchable = !(render && data.length > 0 && typeof value(data[0]) === 'number');
+        const searchable = !(render && data.length > 0 && typeof value(data[0], t) === 'number');
         return {
           id: label,
-          header: label,
-          accessorFn: value,
+          header: t(label),
+          Header: <ColumnLabel label={label} />,
+          accessorFn: (item: T) => value(item, t),
           gridTemplate: width ?? 1,
           enableGlobalFilter: searchable,
           enableColumnFilter: searchable,
           ...(render && {
-            Cell: ({ row }: { row: { original: T } }) => <>{render(row.original)}</>,
+            Cell: ({ row }: { row: { original: T } }) => <>{render(row.original, t)}</>,
           }),
         };
       }),
-    [columns, data]
+    [columns, data, t]
   );
-  return <Table columns={tableColumns} data={data} enableFacetedValues />;
+  // Headlamp caches accessor values by row and column ID. Recompute those
+  // values when the language changes, preserving filters and sorting.
+  const rows = useMemo(() => data.slice(), [data, t]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <Table columns={tableColumns} data={rows} enableFacetedValues />;
 }
 
 export function PodStatus({ pod }: { pod: Pod }) {
+  const t = useText();
   const ready = isReady(pod);
   const text = podState(pod);
   return (
     <StatusLabel status={ready ? 'success' : text === 'Pending' ? 'warning' : 'error'}>
-      {ready || text !== 'Running' ? text : 'Not ready'}
+      {!ready && text === 'Running'
+        ? t('Not ready')
+        : text === 'Pending'
+        ? t('Pending')
+        : text === 'Unknown'
+        ? t('Unknown')
+        : text}
     </StatusLabel>
   );
 }
 
 export const POD_COLUMNS: Column<Pod>[] = [
   {
-    label: 'Pod',
+    label: msg('Pod'),
     value: pod => pod.metadata.name,
     render: pod => <ObjectLink route="Pod" object={pod} />,
     width: 'auto',
   },
   {
-    label: 'Node',
+    label: msg('Node'),
     value: pod => pod.spec?.nodeName ?? '—',
     render: pod => <NodeLink name={pod.spec?.nodeName} />,
   },
-  { label: 'Status', value: podState, render: pod => <PodStatus pod={pod} /> },
-  { label: 'Restarts', value: podRestarts, width: 'min-content' },
+  { label: msg('Status'), value: podState, render: pod => <PodStatus pod={pod} /> },
+  { label: msg('Restarts'), value: podRestarts, width: 'min-content' },
   ageColumn(pod => pod),
 ];

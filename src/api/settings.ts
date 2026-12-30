@@ -1,5 +1,6 @@
 /** kube-vip's settings, read from the environment and arguments of its container. */
 
+import { english, msg, Translate } from '../messages';
 import { Container, EnvVar } from './k8s';
 
 export interface Setting {
@@ -11,46 +12,46 @@ export interface Setting {
 }
 
 const LABELS: Record<string, string> = {
-  address: 'VIP address',
-  vip_address: 'VIP address (legacy)',
-  port: 'API server port',
-  vip_interface: 'Interface',
-  vip_servicesinterface: 'Services interface',
-  vip_subnet: 'VIP subnet',
-  vip_ddns: 'Dynamic DNS for the VIP',
-  vip_arp: 'ARP mode',
-  bgp_enable: 'BGP mode',
-  vip_routingtable: 'Routing table mode',
-  vip_wireguard: 'WireGuard mode',
-  cp_enable: 'Control plane load balancing',
-  cp_namespace: 'Control plane namespace',
-  svc_enable: 'Service load balancing',
-  svc_namespace: 'Services namespace',
-  svc_election: 'Leader election per Service',
-  per_service_election_on_demand: 'On-demand Service elections',
-  leaderElectionType: 'Election backend',
-  svc_leasename: 'Services lease',
-  lb_class_only: 'Only Services with a load balancer class',
-  lb_class_name: 'Load balancer class',
-  lb_class_legacy_handling: 'Legacy load balancer class handling',
-  vip_leaderelection: 'Leader election',
-  vip_leasename: 'Control plane lease',
-  vip_leaseduration: 'Lease duration (s)',
-  vip_renewdeadline: 'Renew deadline (s)',
-  vip_retryperiod: 'Retry period (s)',
-  lb_enable: 'IPVS load balancer',
-  lb_port: 'IPVS port',
-  lb_fwdmethod: 'IPVS forwarding method',
-  bgp_routerid: 'BGP router ID',
-  bgp_as: 'BGP local AS',
-  bgp_peers: 'BGP peers',
-  bgp_peeraddress: 'BGP peer address',
-  bgp_peeras: 'BGP peer AS',
-  bgp_peerpass: 'BGP peer password',
-  enable_node_labeling: 'Node labels',
-  prometheus_server: 'Prometheus endpoint',
-  vip_loglevel: 'Log level',
-  vip_nodename: 'Node name',
+  address: msg('VIP address'),
+  vip_address: msg('VIP address (legacy)'),
+  port: msg('API server port'),
+  vip_interface: msg('Interface'),
+  vip_servicesinterface: msg('Services interface'),
+  vip_subnet: msg('VIP subnet'),
+  vip_ddns: msg('Dynamic DNS for the VIP'),
+  vip_arp: msg('ARP mode'),
+  bgp_enable: msg('BGP mode'),
+  vip_routingtable: msg('Routing table mode'),
+  vip_wireguard: msg('WireGuard mode'),
+  cp_enable: msg('Control plane load balancing'),
+  cp_namespace: msg('Control plane namespace'),
+  svc_enable: msg('Service load balancing'),
+  svc_namespace: msg('Services namespace'),
+  svc_election: msg('Leader election per Service'),
+  per_service_election_on_demand: msg('On-demand Service elections'),
+  leaderElectionType: msg('Election backend'),
+  svc_leasename: msg('Services lease'),
+  lb_class_only: msg('Only Services with a load balancer class'),
+  lb_class_name: msg('Load balancer class'),
+  lb_class_legacy_handling: msg('Legacy load balancer class handling'),
+  vip_leaderelection: msg('Leader election'),
+  vip_leasename: msg('Control plane lease'),
+  vip_leaseduration: msg('Lease duration (s)'),
+  vip_renewdeadline: msg('Renew deadline (s)'),
+  vip_retryperiod: msg('Retry period (s)'),
+  lb_enable: msg('IPVS load balancer'),
+  lb_port: msg('IPVS port'),
+  lb_fwdmethod: msg('IPVS forwarding method'),
+  bgp_routerid: msg('BGP router ID'),
+  bgp_as: msg('BGP local AS'),
+  bgp_peers: msg('BGP peers'),
+  bgp_peeraddress: msg('BGP peer address'),
+  bgp_peeras: msg('BGP peer AS'),
+  bgp_peerpass: msg('BGP peer password'),
+  enable_node_labeling: msg('Node labels'),
+  prometheus_server: msg('Prometheus endpoint'),
+  vip_loglevel: msg('Log level'),
+  vip_nodename: msg('Node name'),
 };
 
 /** Arguments that set the same things as the environment, which takes precedence. */
@@ -122,14 +123,22 @@ export function redact(name: string, value: string): string {
   return secret && value !== '' ? HIDDEN : value;
 }
 
-function sourceOf({ valueFrom }: EnvVar): string {
+function sourceOf({ valueFrom }: EnvVar, t: Translate): string {
   if (valueFrom?.secretKeyRef) {
-    return `Secret ${valueFrom.secretKeyRef.name}, key ${valueFrom.secretKeyRef.key}`;
+    return t('Secret {{resource}}, key {{field}}', {
+      resource: valueFrom.secretKeyRef.name,
+      field: valueFrom.secretKeyRef.key,
+    });
   }
   if (valueFrom?.configMapKeyRef) {
-    return `ConfigMap ${valueFrom.configMapKeyRef.name}, key ${valueFrom.configMapKeyRef.key}`;
+    return t('ConfigMap {{resource}}, key {{field}}', {
+      resource: valueFrom.configMapKeyRef.name,
+      field: valueFrom.configMapKeyRef.key,
+    });
   }
-  return valueFrom?.fieldRef ? `Pod field ${valueFrom.fieldRef.fieldPath}` : 'Not set';
+  return valueFrom?.fieldRef
+    ? t('Pod field {{path}}', { path: valueFrom.fieldRef.fieldPath })
+    : t('Not set');
 }
 
 function parseArgs(args: string[]): Map<string, string> {
@@ -208,9 +217,9 @@ export class KubeVipSettings {
   }
 
   /** Everything that is set and safe to show: known settings first, in a fixed order. */
-  list(): Setting[] {
+  list(t: Translate = english): Setting[] {
     const fromElsewhere = new Map(
-      this.env.filter(({ valueFrom }) => valueFrom).map(env => [env.name, sourceOf(env)])
+      this.env.filter(({ valueFrom }) => valueFrom).map(env => [env.name, sourceOf(env, t)])
     );
     const names = [...new Set([...this.values.keys(), ...fromElsewhere.keys()])];
     const order = Object.keys(LABELS);
@@ -221,7 +230,7 @@ export class KubeVipSettings {
         const value = this.values.get(name);
         return {
           name,
-          label: LABELS[name] ?? name,
+          label: Object.prototype.hasOwnProperty.call(LABELS, name) ? t(LABELS[name]) : name,
           value: value === undefined ? undefined : redact(name, value),
           source: fromElsewhere.get(name),
         };

@@ -19,6 +19,8 @@ A **kube-vip** section in the sidebar:
 
 Headlamp's own page of a LoadBalancer Service gets a **kube-vip** section, if kube-vip handles the Service or it has `kube-vip.io/` annotations.
 
+Page content and the Service detail panel use Headlamp’s language setting. Spanish is available, with English as the fallback.
+
 ## Requirements
 
 - Headlamp 0.41 or later. The list hooks must support polling and per-namespace errors.

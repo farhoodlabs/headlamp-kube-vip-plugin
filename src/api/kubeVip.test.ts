@@ -384,6 +384,39 @@ describe('installation and election boundaries', () => {
       UNKNOWN
     );
   });
+  it.each(['svc_namespace', 'lb_class_name'])('does not assume an external %s', name => {
+    const container = kubeVipContainer(
+      {},
+      {
+        env: [
+          { name: 'svc_enable', value: 'true' },
+          { name, valueFrom: { configMapKeyRef: { name: 'settings', key: 'selector' } } },
+        ],
+      }
+    );
+    const selected = service('web', { spec: { loadBalancerClass: 'example.com/lb' } });
+    if (name === 'svc_namespace') delete selected.spec!.loadBalancerClass;
+    expect(whyNotHandled(selected, findInstallations([daemonSet('ds', container)], []))).toBe(
+      UNKNOWN
+    );
+  });
+  it('does not fall back to a different lock when the static namespace is unresolved', () => {
+    const c = kubeVipContainer(
+      {},
+      {
+        env: [
+          { name: 'cp_enable', value: 'true' },
+          {
+            name: 'cp_namespace',
+            valueFrom: { configMapKeyRef: { name: 'flags', key: 'namespace' } },
+          },
+        ],
+      }
+    );
+    const installs = findInstallations([], [pod('static', c)]);
+    const [info] = describeLeases([lease('plndr-cp-lock', 'node-1')], installs, [], Date.now());
+    expect(info.state).toBe('unused');
+  });
   it('accepts mirror pods and excludes unrelated Jobs and ReplicaSets', () => {
     const c = kubeVipContainer(SERVICES_ENV);
     const job = pod('job', c);

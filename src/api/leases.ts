@@ -1,4 +1,5 @@
 /** Match each lock to all its consumers, preserving installation identity. */
+import { Translate } from '../messages';
 import { DEFAULT_NAMESPACE, Installation } from './installations';
 import { Lease, objectKey } from './k8s';
 import { ANNOTATIONS, LoadBalancerService, whyNotHandled } from './services';
@@ -27,16 +28,30 @@ export function rolesOf({ consumers }: LeaseInfo): string[] {
   return [...new Set(consumers.map(c => c.role))].sort();
 }
 
+export function roleLabel(role: string, t: Translate): string {
+  if (role === CONTROL_PLANE_ROLE) return t('Control plane');
+  if (role === SERVICES_ROLE) return t('Services');
+  return role;
+}
+
 function leaseKey(name: string, namespace: string): string {
   return name.includes('/') ? name : `${namespace}/${name}`;
 }
 
-export function electionMode({ settings }: Installation, role: string) {
+export function electionMode({ settings, kind }: Installation, role: string) {
   if (settings.get('leaderElectionType') === 'etcd') return 'etcd';
   if (role === SERVICES_ROLE) {
     if (settings.unknown('svc_election')) return 'unknown';
     if (settings.isOn('svc_election')) return 'per-service';
   }
+  const lockName = role === SERVICES_ROLE ? 'svc_leasename' : 'vip_leasename';
+  if (
+    settings.unknown(lockName) ||
+    (kind === 'Static pods' &&
+      settings.unknown('cp_namespace') &&
+      !settings.get(lockName)?.includes('/'))
+  )
+    return 'unknown';
   if (settings.isOn('vip_arp') || settings.isOn('vip_wireguard')) return 'global';
   if (
     settings.unknown('vip_leaderelection') ||
@@ -64,11 +79,7 @@ function leaseRoles(installations: Installation[], services: LoadBalancerService
     const { settings, key, namespace, kind } = installation;
     // A static pod has no service-account mount to supply the namespace.
     const fallback = kind === 'Static pods' ? settings.get('cp_namespace') || namespace : namespace;
-    if (
-      settings.isOn('cp_enable') &&
-      electionMode(installation, CONTROL_PLANE_ROLE) === 'global' &&
-      !settings.unknown('vip_leasename')
-    ) {
+    if (settings.isOn('cp_enable') && electionMode(installation, CONTROL_PLANE_ROLE) === 'global') {
       const name = settings.get('vip_leasename') || CONTROL_PLANE_LEASE;
       add(leaseKey(name, fallback), {
         installation: key,
@@ -78,7 +89,7 @@ function leaseRoles(installations: Installation[], services: LoadBalancerService
     }
     if (!settings.isOn('svc_enable')) continue;
     const mode = electionMode(installation, SERVICES_ROLE);
-    if (mode === 'global' && !settings.unknown('svc_leasename')) {
+    if (mode === 'global') {
       const name = settings.get('svc_leasename') || SERVICES_LEASE;
       add(leaseKey(name, fallback), { installation: key, role: SERVICES_ROLE });
     }

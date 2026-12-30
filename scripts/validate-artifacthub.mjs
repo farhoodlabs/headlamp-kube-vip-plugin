@@ -28,6 +28,16 @@ if (Number.isNaN(Date.parse(pkg.createdAt))) {
 }
 
 const annotations = pkg.annotations ?? {};
+const minimum = '0.41';
+if (
+  annotations['headlamp/plugin/version-compat'] !== `>=${minimum}` ||
+  !pkg.install?.includes(` ${minimum} or later`) ||
+  !read('README.md').includes(`Headlamp ${minimum} or later`)
+) {
+  errors.push(
+    'Keep the minimum Headlamp version aligned in the README, install instructions and compatibility annotation'
+  );
+}
 const archiveUrl = String(annotations['headlamp/plugin/archive-url'] ?? '');
 const checksum = String(annotations['headlamp/plugin/archive-checksum'] ?? '');
 if (!archiveUrl.includes(`/releases/download/v${version}/`)) {

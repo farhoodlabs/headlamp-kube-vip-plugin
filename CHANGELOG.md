@@ -4,6 +4,10 @@ Notable changes to the Headlamp kube-vip Plugin. The project follows [Semantic V
 
 ## Unreleased
 
+### Added
+
+- Spanish translations for plugin pages, tables, Service details and errors, with English fallback
+
 ### Fixed
 
 - Overview and Nodes match each installation to its own leaders and VIPs, including shared locks and on-demand elections

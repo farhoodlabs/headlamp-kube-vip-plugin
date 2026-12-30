@@ -32,12 +32,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run validate:artifacthub
+      - run: pnpm run i18n:check
       - run: pnpm run lint
       - run: pnpm run format:check
       - run: pnpm run tsc
       - run: pnpm run test:coverage
       - run: pnpm run build
       - run: pnpm run package
+      - run: pnpm run check:package
 
   audit:
     name: Security audit

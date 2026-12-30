@@ -329,6 +329,24 @@ describe('ages', () => {
     expect(cellsOf('plndr-cp-lock')[5]).toMatch(/^\ds/);
   });
 
+  it('rechecks an unchanged lease on successful polls and stops crediting its old holder', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = await open(ConfigPage, {
+      ...controlPlaneOnly,
+      [PATHS.leases()]: [lease('plndr-cp-lock', 'node-1', { duration: 5, renewed: secondsAgo(0) })],
+    });
+    expect(cellsOf('plndr-cp-lock')[3]).toBe('node-1');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(cellsOf('plndr-cp-lock')[3]).toMatch(/Renewal overdue.*node-1/);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(70_000);
+    });
+    expect(api.requests.filter(path => path === PATHS.leases()).length).toBeGreaterThan(2);
+    expect(cellsOf('plndr-cp-lock')[3]).toBe('Expired');
+  });
+
   it('keeps the age of each pod when the table is sorted', async () => {
     const pods = (controlPlaneOnly[PATHS.pods()] as Pod[]).filter(({ metadata }) =>
       metadata.name.startsWith('kube-vip')
@@ -384,16 +402,51 @@ describe('leadership and partial reads', () => {
     expect(rowValue('Control plane leader', section('one'))).toHaveTextContent('node-1');
     expect(rowValue('Control plane leader', section('two'))).toHaveTextContent('node-2');
   });
+  it('never substitutes another installation when the first lock is missing', async () => {
+    await open(OverviewPage, {
+      ...twoControllers(),
+      [PATHS.leases()]: [lease('second', 'node-2')],
+    });
+    expect(rowValue('Control plane leader', section('one'))).toHaveTextContent('—');
+    expect(rowValue('Control plane leader', section('two'))).toHaveTextContent('node-2');
+  });
+  it('ignores a stale label after a renewal stops', async () => {
+    const stale = structuredClone(controlPlaneOnly);
+    stale[PATHS.nodes][0].metadata.labels!['kube-vip.io/has-ip'] = '192.0.2.10';
+    stale[PATHS.leases()] = [
+      lease('plndr-cp-lock', 'node-1', { duration: 5, renewed: daysAgo(30 / 86400) }),
+    ];
+    await open(NodesPage, stale);
+    expect(cellsOf('node-1').slice(5, 7)).toEqual(['—', '—']);
+  });
+  it('shows a control-plane IPv6 address only once with a matching encoded label', async () => {
+    const cluster = structuredClone(controlPlaneOnly);
+    cluster[PATHS.daemonSets] = [
+      daemonSet('kube-vip', kubeVipContainer({ ...CONTROL_PLANE_ENV, address: '2001:db8::10' })),
+    ];
+    cluster[PATHS.nodes][0].metadata.labels!['kube-vip.io/has-ip'] =
+      '20010db8000000000000000000000010';
+    await open(NodesPage, cluster);
+    expect(cellsOf('node-1')[6]).toBe('2001:db8::10');
+  });
   it('attributes only the address of each held lock', async () => {
     await open(NodesPage, twoControllers());
     expect(cellsOf('node-1')[6]).toBe('192.0.2.10');
     expect(cellsOf('node-2')[6]).toBe('192.0.2.11');
   });
   it('loads only the lists needed for Services', async () => {
-    const api = await open(ServicesPage, servicesOnly);
-    expect(new Set(api.requests)).toEqual(
-      new Set([PATHS.daemonSets, PATHS.pods(), PATHS.services])
-    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = await open(ServicesPage, servicesOnly);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(21_000);
+      });
+      expect(new Set(api.requests)).toEqual(
+        new Set([PATHS.daemonSets, PATHS.pods(), PATHS.services])
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('does not treat a missing pool permission as a zero count', async () => {
     await open(OverviewPage, servicesOnly, { [PATHS.configMaps()]: 403 });

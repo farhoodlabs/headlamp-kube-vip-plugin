@@ -12,7 +12,9 @@ import {
   Pod,
 } from '../api/k8s';
 import { useNodeData } from '../api/KubeVipDataContext';
-import { rolesOf } from '../api/leases';
+import { roleLabel, rolesOf } from '../api/leases';
+import { useText } from '../i18n';
+import { msg, Translate } from '../messages';
 import DataErrors from './common/DataErrors';
 import { NodeLink, ObjectLink } from './common/links';
 import NotInstalled from './common/NotInstalled';
@@ -27,34 +29,37 @@ interface NodeRow {
   addresses: string[];
 }
 
-function nodeStatus({ node }: NodeRow): string {
-  const state = isReady(node) ? 'Ready' : 'Not ready';
-  return node.spec?.unschedulable ? `${state}, cordoned` : state;
+function nodeStatus({ node }: NodeRow, t: Translate): string {
+  const state = isReady(node) ? t('Ready') : t('Not ready');
+  return node.spec?.unschedulable ? t('{{state}}, cordoned', { state }) : state;
 }
 
 const COLUMNS: Column<NodeRow>[] = [
   {
-    label: 'Name',
+    label: msg('Name'),
     value: ({ node }) => node.metadata.name,
     render: ({ node }) => <NodeLink name={node.metadata.name} />,
     width: 'auto',
   },
-  { label: 'Role', value: ({ node }) => (isControlPlaneNode(node) ? 'Control plane' : 'Worker') },
-  { label: 'Internal IP', value: ({ node }) => nodeInternalIP(node) },
   {
-    label: 'Status',
+    label: msg('Role'),
+    value: ({ node }, t) => (isControlPlaneNode(node) ? t('Control plane') : t('Worker')),
+  },
+  { label: msg('Internal IP'), value: ({ node }) => nodeInternalIP(node) },
+  {
+    label: msg('Status'),
     value: nodeStatus,
-    render: row => (
+    render: (row, t) => (
       <StatusLabel
         status={!isReady(row.node) ? 'error' : row.node.spec?.unschedulable ? 'warning' : 'success'}
       >
-        {nodeStatus(row)}
+        {nodeStatus(row, t)}
       </StatusLabel>
     ),
     width: 'auto',
   },
   {
-    label: 'kube-vip pod',
+    label: msg('kube-vip pod'),
     value: ({ pods }) => pods.map(pod => pod.metadata.name).join(', ') || '—',
     render: ({ pods }) =>
       pods.length === 0
@@ -66,12 +71,16 @@ const COLUMNS: Column<NodeRow>[] = [
           )),
     width: 'auto',
   },
-  { label: 'Leads', value: ({ leads }) => leads.join(', ') || '—' },
-  { label: 'Announces', value: ({ addresses }) => addresses.join(', ') || '—' },
+  {
+    label: msg('Leads'),
+    value: ({ leads }, t) => leads.map(role => roleLabel(role, t)).join(', ') || '—',
+  },
+  { label: msg('Announces'), value: ({ addresses }) => addresses.join(', ') || '—' },
   ageColumn(({ node }) => node),
 ];
 
 export default function NodesPage() {
+  const t = useText();
   const { installed, installations, nodes, leases, services, loading, errors } = useNodeData();
 
   const rows = useMemo<NodeRow[]>(() => {
@@ -107,14 +116,14 @@ export default function NodesPage() {
       .sort((a, b) => b.pods.length - a.pods.length);
   }, [installations, nodes, leases, services]);
 
-  if (loading) return <Loader title="Loading nodes" />;
+  if (loading) return <Loader title={t('Loading nodes')} />;
 
   return (
     <>
       <DataErrors errors={errors} />
       {installed === false && <NotInstalled />}
       {rows.length > 0 && (
-        <SectionBox title={`Nodes (${rows.length})`}>
+        <SectionBox title={t('Nodes ({{total}})', { total: rows.length })}>
           <FullTable columns={COLUMNS} data={rows} />
         </SectionBox>
       )}

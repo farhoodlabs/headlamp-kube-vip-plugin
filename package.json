@@ -13,6 +13,7 @@
   "author": "farhoodlabs",
   "license": "Apache-2.0",
   "headlamp": {
+    "i18n": ["es"],
     "extraDist": {
       "LICENSE": "LICENSE",
       "README.md": "README.md"
@@ -23,9 +24,12 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "i18n": "node scripts/i18n.mjs",
+    "i18n:check": "node scripts/i18n.mjs --check",
     "start": "headlamp-plugin start",
     "build": "headlamp-plugin build",
     "package": "headlamp-plugin package",
+    "check:package": "node scripts/check-package.mjs",
     "tsc": "tsc --noEmit",
     "lint": "eslint --ext .ts,.tsx --max-warnings 0 src/",
     "lint:fix": "eslint --ext .ts,.tsx --fix src/",

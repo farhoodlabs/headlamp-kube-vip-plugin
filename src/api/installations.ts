@@ -1,5 +1,6 @@
 /** Finds kube-vip and its cloud provider, however they were installed. */
 
+import { msg } from '../messages';
 import {
   DaemonSet,
   Deployment,
@@ -125,8 +126,8 @@ export function health({ desired, ready }: { desired: number; ready: number }): 
   status: 'success' | 'warning' | 'error';
   text: string;
 } {
-  if (desired === 0) return { status: 'warning', text: 'No pods scheduled' };
-  if (ready >= desired) return { status: 'success', text: 'Healthy' };
-  if (ready > 0) return { status: 'warning', text: 'Degraded' };
-  return { status: 'error', text: 'Not ready' };
+  if (desired === 0) return { status: 'warning', text: msg('No pods scheduled') };
+  if (ready >= desired) return { status: 'success', text: msg('Healthy') };
+  if (ready > 0) return { status: 'warning', text: msg('Degraded') };
+  return { status: 'error', text: msg('Not ready') };
 }
