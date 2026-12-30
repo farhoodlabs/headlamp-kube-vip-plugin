@@ -4,6 +4,8 @@ Notable changes to the Headlamp kube-vip Plugin. The project follows [Semantic V
 
 ## Unreleased
 
+## 1.1.0 — 2026-12-30
+
 ### Added
 
 - Services that kube-vip does not handle are listed separately, with the reason
