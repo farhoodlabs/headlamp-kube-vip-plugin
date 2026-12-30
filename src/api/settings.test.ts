@@ -103,3 +103,45 @@ describe('KubeVipSettings', () => {
     expect(new KubeVipSettings(undefined).list()).toEqual([]);
   });
 });
+
+it('maps CLI settings like their environment counterparts and redacts sensitive flags', () => {
+  const config = settingsOf({
+    args: [
+      'manager',
+      '--interface=eth0',
+      '--port',
+      '7443',
+      '--vipSubnet=24',
+      '--leaseDuration=20',
+      '--leaseRenewDuration',
+      '12',
+      '--leaseRetry=3',
+      '--peerPass=fixture',
+      '--unused=omit',
+    ],
+    env: [{ name: 'port', value: '8443' }],
+  });
+  expect(Object.fromEntries(config.list().map(s => [s.name, s.value]))).toEqual({
+    vip_interface: 'eth0',
+    port: '8443',
+    vip_subnet: '24',
+    vip_leaseduration: '20',
+    vip_renewdeadline: '12',
+    vip_retryperiod: '3',
+    bgp_peerpass: 'Hidden',
+  });
+});
+
+it.each([
+  ['interface', 'vip_interface', 'eth0'],
+  ['port', 'port', '7443'],
+  ['vipSubnet', 'vip_subnet', '24'],
+  ['leaseDuration', 'vip_leaseduration', '20'],
+  ['leaseRenewDuration', 'vip_renewdeadline', '12'],
+  ['leaseRetry', 'vip_retryperiod', '3'],
+  ['peerPass', 'bgp_peerpass', 'fixture'],
+])('shows the same redacted settings for --%s and %s', (flag, name, value) => {
+  const env = settingsOf({ env: [{ name, value }] }).list();
+  expect(settingsOf({ args: [`--${flag}`, value] }).list()).toEqual(env);
+  expect(settingsOf({ args: [`--${flag}=${value}`] }).list()).toEqual(env);
+});

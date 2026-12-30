@@ -15,7 +15,7 @@ homeURL: https://github.com/farhoodlabs/headlamp-kube-vip-plugin
 install: |
   ## Requirements
 
-  - [Headlamp](https://headlamp.dev) 0.26 or later
+  - [Headlamp](https://headlamp.dev) 0.41 or later
   - [kube-vip](https://kube-vip.io) as a DaemonSet or as static pods
   - Optional: the kube-vip cloud provider, for address pools
 
@@ -108,5 +108,5 @@ changes:
 annotations:
   headlamp/plugin/archive-url: "https://github.com/farhoodlabs/headlamp-kube-vip-plugin/releases/download/v1.1.0/kube-vip-1.1.0.tar.gz"
   headlamp/plugin/archive-checksum: sha256:f1711312bc5c53558eaed65b3a72474b8c4d16e7351dd851e2f2bd792281e04b
-  headlamp/plugin/version-compat: ">=0.26"
+  headlamp/plugin/version-compat: ">=0.41"
   headlamp/plugin/distro-compat: "in-cluster,web,app"

@@ -19,9 +19,13 @@ A **kube-vip** section in the sidebar:
 
 Headlamp's own page of a LoadBalancer Service gets a **kube-vip** section, if kube-vip handles the Service or it has `kube-vip.io/` annotations.
 
+Services displays the `kube-vip.io/vipHost` annotation as recorded. For a managed Service VIP, Nodes requires a current Kubernetes Lease that agrees with the annotation. During a transfer, overdue renewal or missing Lease read, the address can temporarily be absent from Nodes.
+
+Page content and the Service detail panel use Headlamp’s language setting. Spanish is available, with English as the fallback.
+
 ## Requirements
 
-- Headlamp 0.26 or later
+- Headlamp 0.41 or later. The list hooks must support polling and per-namespace errors.
 - kube-vip as a DaemonSet in any namespace, from the Helm chart or a generated manifest, or as static pods in `kube-system`
 - Optional: the [kube-vip cloud provider](https://github.com/kube-vip/kube-vip-cloud-provider), for address pools
 
@@ -64,7 +68,7 @@ rules:
     verbs: ["list", "watch"]
 ```
 
-Pods, leases and the ConfigMap with the address pools are only read in `kube-system` and in the namespaces kube-vip runs in, so a Role there is enough:
+Use a Role in `kube-system` and in each installation namespace. Grant `list` and `watch` only on the resources used in each namespace. The following example covers the default installation.
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -81,7 +85,13 @@ rules:
     verbs: ["list", "watch"]
 ```
 
-If kube-vip elects a leader per Service (`svc_election`), it also needs `leases` in the namespaces of those Services.
+For a custom installation, grant the following additional access only where needed.
+
+- Allow listing and watching the pool ConfigMap in the cloud provider’s configured namespace. The plugin filters by its name.
+- Allow listing Leases in each namespace used by a qualified lock name such as `locks/api`. For static pods, an unqualified lock may use `cp_namespace`. The usual DaemonSet case uses the workload namespace.
+- With per-Service elections or on-demand elections, allow listing Leases in matching Service namespaces or in the namespace specified by `kube-vip.io/leaseName`. On-demand elections require both the controller switch and `kube-vip.io/forcePerServiceElection: "true"` on the Service.
+
+External settings appear as unknown when the plugin cannot resolve them from the pod specification. The plugin never requests Secrets.
 
 Anything the user may not read is reported on the page, and the rest still works.
 
@@ -94,7 +104,8 @@ Anything the user may not read is reported on the page, and the rest still works
 | "Some data could not be loaded" | The named resource could not be read. Check the permissions above |
 | A Service is under "Other LoadBalancer Services" | The table says why, for example because `svc_enable` is off or the Service uses another load balancer class |
 | An address is "Pending" | No address was assigned. Set `kube-vip.io/loadbalancerIPs` on the Service, or install the cloud provider and give it a pool |
-| A leader is shown as "—" | No node holds a current lease. Without leader election, such as with BGP, every node announces the addresses |
+| A leader is shown as "—" | No current holder could be confirmed. Check the lock name, namespace and permissions. BGP without an election shows "No election". |
+| A renewal is overdue | The declared duration has passed. The plugin stops attributing leadership and shows the last holder for up to 60 seconds to allow for clock skew. It then shows Expired unless a new renewal arrives. |
 
 ## Contributing
 

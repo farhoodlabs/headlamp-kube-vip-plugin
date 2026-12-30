@@ -1,9 +1,11 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pod } from '../api/k8s';
 import {
   ApiObjects,
+  CONTROL_PLANE_ENV,
   controlPlaneOnly,
   daemonSet,
   daysAgo,
@@ -11,6 +13,8 @@ import {
   lease,
   mixedInstall,
   PATHS,
+  service,
+  SERVICES_ENV,
   servicesOnly,
   withoutKubeVip,
 } from '../test/fixtures';
@@ -311,7 +315,7 @@ describe('ages', () => {
       ...controlPlaneOnly,
       [PATHS.leases()]: [lease('plndr-cp-lock', 'node-1', { renewed: secondsAgo(40) })],
     });
-    expect(cellsOf('plndr-cp-lock')[3]).toBe('node-1');
+    expect(cellsOf('plndr-cp-lock')[3]).toMatch(/Renewal overdue.*node-1/);
     expect(cellsOf('plndr-cp-lock')[5]).toMatch(/^4\ds/);
 
     await act(async () => {
@@ -324,6 +328,50 @@ describe('ages', () => {
     });
     expect(cellsOf('plndr-cp-lock')[3]).toBe('node-2');
     expect(cellsOf('plndr-cp-lock')[5]).toMatch(/^\ds/);
+  });
+
+  it('rechecks an unchanged lease on successful polls and stops crediting its old holder', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = await open(ConfigPage, {
+      ...controlPlaneOnly,
+      [PATHS.leases()]: [lease('plndr-cp-lock', 'node-1', { duration: 5, renewed: secondsAgo(0) })],
+    });
+    expect(cellsOf('plndr-cp-lock')[3]).toBe('node-1');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    expect(cellsOf('plndr-cp-lock')[3]).toMatch(/Renewal overdue.*node-1/);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(70_000);
+    });
+    expect(api.requests.filter(path => path === PATHS.leases()).length).toBeGreaterThan(2);
+    expect(cellsOf('plndr-cp-lock')[3]).toBe('Expired');
+  });
+
+  it('does not expire cached evidence while polling is paused, then rechecks on focus', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = await open(ConfigPage, {
+      ...controlPlaneOnly,
+      [PATHS.leases()]: [lease('plndr-cp-lock', 'node-1', { duration: 5 })],
+    });
+    const polls = () => api.requests.filter(path => path === PATHS.leases()).length;
+    const start = polls();
+    try {
+      focusManager.setFocused(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(90_000);
+      });
+      expect(polls()).toBe(start);
+      expect(cellsOf('plndr-cp-lock')[3]).toBe('node-1');
+      await act(async () => {
+        focusManager.setFocused(true);
+        await vi.advanceTimersByTimeAsync(11_000);
+      });
+      expect(polls()).toBeGreaterThan(start);
+      expect(cellsOf('plndr-cp-lock')[3]).toBe('Expired');
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   it('keeps the age of each pod when the table is sorted', async () => {
@@ -359,5 +407,143 @@ describe.each(['light', 'dark'] as const)('in the %s theme', mode => {
     const link = (await screen.findAllByRole('link', { name: 'web' }))[0];
     const background = mode === 'dark' ? 'rgb(31, 31, 31)' : 'rgb(255, 255, 255)';
     expect(contrastRatio(getComputedStyle(link).color, background)).toBeGreaterThan(4.5);
+  });
+});
+
+describe('leadership and partial reads', () => {
+  function twoControllers() {
+    return {
+      ...withoutKubeVip,
+      [PATHS.daemonSets]: [
+        daemonSet('one', kubeVipContainer(CONTROL_PLANE_ENV)),
+        daemonSet(
+          'two',
+          kubeVipContainer({ ...CONTROL_PLANE_ENV, address: '192.0.2.11', vip_leasename: 'second' })
+        ),
+      ],
+      [PATHS.leases()]: [lease('second', 'node-2'), lease('plndr-cp-lock', 'node-1')],
+    };
+  }
+  it('matches each Overview section by installation', async () => {
+    await open(OverviewPage, twoControllers());
+    expect(rowValue('Control plane leader', section('one'))).toHaveTextContent('node-1');
+    expect(rowValue('Control plane leader', section('two'))).toHaveTextContent('node-2');
+  });
+  it('never substitutes another installation when the first lock is missing', async () => {
+    await open(OverviewPage, {
+      ...twoControllers(),
+      [PATHS.leases()]: [lease('second', 'node-2')],
+    });
+    expect(rowValue('Control plane leader', section('one'))).toHaveTextContent('—');
+    expect(rowValue('Control plane leader', section('two'))).toHaveTextContent('node-2');
+  });
+  it('does not confirm an old Service annotation or label after a leader change', async () => {
+    const cluster = structuredClone(servicesOnly);
+    cluster[PATHS.nodes][1].metadata.labels!['kube-vip.io/has-ip'] = '192.0.2.20';
+    cluster[PATHS.leases()] = [lease('plndr-svcs-lock', 'node-1')];
+    await open(NodesPage, cluster);
+    expect(cellsOf('node-2')[6]).toBe('—');
+    expect(cellsOf('node-1')[6]).toBe('—');
+  });
+  it('uses the on-demand lock rather than the global holder to confirm a Service VIP', async () => {
+    const cluster = structuredClone(servicesOnly);
+    cluster[PATHS.daemonSets] = [
+      daemonSet(
+        'kube-vip-ds',
+        kubeVipContainer({ ...SERVICES_ENV, per_service_election_on_demand: 'true' })
+      ),
+    ];
+    cluster[PATHS.services] = [
+      service('web', {
+        addresses: ['192.0.2.20'],
+        annotations: {
+          'kube-vip.io/forcePerServiceElection': 'true',
+          'kube-vip.io/vipHost': 'node-1',
+        },
+      }),
+    ];
+    cluster[PATHS.leases('apps')] = [lease('kubevip-web', 'node-1', { namespace: 'apps' })];
+    await open(NodesPage, cluster);
+    expect(cellsOf('node-1').slice(5, 7)).toEqual(['Service apps/web', '192.0.2.20']);
+    expect(cellsOf('node-2').slice(5, 7)).toEqual(['Services', '—']);
+  });
+  it('ignores a stale label after a renewal stops', async () => {
+    const stale = structuredClone(controlPlaneOnly);
+    stale[PATHS.nodes][0].metadata.labels!['kube-vip.io/has-ip'] = '192.0.2.10';
+    stale[PATHS.leases()] = [
+      lease('plndr-cp-lock', 'node-1', { duration: 5, renewed: daysAgo(30 / 86400) }),
+    ];
+    await open(NodesPage, stale);
+    expect(cellsOf('node-1').slice(5, 7)).toEqual(['—', '—']);
+  });
+  it('shows a control-plane IPv6 address only once with a matching encoded label', async () => {
+    const cluster = structuredClone(controlPlaneOnly);
+    cluster[PATHS.daemonSets] = [
+      daemonSet('kube-vip', kubeVipContainer({ ...CONTROL_PLANE_ENV, address: '2001:db8::10' })),
+    ];
+    cluster[PATHS.nodes][0].metadata.labels!['kube-vip.io/has-ip'] =
+      '20010db8000000000000000000000010';
+    await open(NodesPage, cluster);
+    expect(cellsOf('node-1')[6]).toBe('2001:db8::10');
+  });
+  it('attributes only the address of each held lock', async () => {
+    await open(NodesPage, twoControllers());
+    expect(cellsOf('node-1')[6]).toBe('192.0.2.10');
+    expect(cellsOf('node-2')[6]).toBe('192.0.2.11');
+  });
+  it('loads only the lists needed for Services', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const api = await open(ServicesPage, servicesOnly);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(21_000);
+      });
+      expect(new Set(api.requests)).toEqual(
+        new Set([PATHS.daemonSets, PATHS.pods(), PATHS.services])
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('does not treat a missing pool permission as a zero count', async () => {
+    await open(OverviewPage, servicesOnly, { [PATHS.configMaps()]: 403 });
+    expect(rowValue('Address pools')).toHaveTextContent('Unavailable');
+  });
+  it('keeps configuration when the Service and pool lists fail', async () => {
+    await open(ConfigPage, servicesOnly, { [PATHS.services]: 403, [PATHS.configMaps()]: 403 });
+    expect(rowValue('services')).toHaveTextContent('No permission');
+    expect(rowValue('Status')).toHaveTextContent('Unavailable');
+    expect(rowValue('ARP mode')).toHaveTextContent('On');
+  });
+  it('names each forbidden namespace and preserves readable leases', async () => {
+    const objects = {
+      ...servicesOnly,
+      [PATHS.daemonSets]: [
+        daemonSet('kube-vip-ds', kubeVipContainer({ ...SERVICES_ENV, svc_election: 'true' })),
+      ],
+      [PATHS.services]: ['left', 'right'].map(namespace => service('api', { namespace })),
+    };
+    await open(ConfigPage, objects, { [PATHS.leases('left')]: 403, [PATHS.leases('right')]: 403 });
+    const errors = section('Some data could not be loaded');
+    expect(errors).toHaveTextContent('namespace left');
+    expect(errors).toHaveTextContent('namespace right');
+    expect(cellsOf('plndr-svcs-lock')[2]).toBe('Not in use');
+  });
+  it('does not call an external switch off', async () => {
+    const external = kubeVipContainer(
+      {},
+      {
+        env: [
+          { name: 'svc_enable', valueFrom: { configMapKeyRef: { name: 'flags', key: 'svc' } } },
+        ],
+      }
+    );
+    await open(ServicesPage, {
+      ...withoutKubeVip,
+      [PATHS.daemonSets]: [daemonSet('external', external)],
+      [PATHS.services]: [service('web')],
+    });
+    expect(document.body).not.toHaveTextContent('turned off');
+    expect(cellsOf('web')[3]).toMatch(/Unknown/);
   });
 });

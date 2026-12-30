@@ -142,13 +142,13 @@ export function service(
 export function lease(
   name: string,
   holder: string,
-  { namespace = 'kube-system', renewed = new Date().toISOString() } = {}
+  { namespace = 'kube-system', renewed = new Date().toISOString(), duration = 5 } = {}
 ): Lease {
   return {
     metadata: meta(name, namespace),
     spec: {
       holderIdentity: holder,
-      leaseDurationSeconds: 5,
+      leaseDurationSeconds: duration,
       leaseTransitions: 4,
       renewTime: renewed,
     },
@@ -233,7 +233,7 @@ export const controlPlaneOnly: ApiObjects = {
     service('internal', { spec: { type: 'ClusterIP' } }),
   ],
   [PATHS.leases()]: [
-    lease('plndr-cp-lock', 'node-1'),
+    lease('plndr-cp-lock', 'node-1', { duration: 300 }),
     lease('plndr-svcs-lock', 'node-3', { renewed: daysAgo(400) }),
     lease('kube-scheduler', 'node-2'),
   ],
@@ -271,7 +271,7 @@ export const servicesOnly: ApiObjects = {
     service('skipped', { annotations: { 'kube-vip.io/ignore': 'true' } }),
     service('other-class', { spec: { loadBalancerClass: 'example.com/lb' } }),
   ],
-  [PATHS.leases()]: [lease('plndr-svcs-lock', 'node-2')],
+  [PATHS.leases()]: [lease('plndr-svcs-lock', 'node-2', { duration: 300 })],
 };
 
 const staticContainer = kubeVipContainer(CONTROL_PLANE_ENV, {
@@ -286,6 +286,8 @@ export const mixedInstall: ApiObjects = {
     pod(`kube-vip-${name}`, staticContainer, { node: name })
   ),
   [PATHS.pods('network')]: podsOf('edge-vip', servicesContainer, 'network'),
-  [PATHS.leases()]: [lease('plndr-cp-lock', 'node-3')],
-  [PATHS.leases('network')]: [lease('plndr-svcs-lock', 'node-1', { namespace: 'network' })],
+  [PATHS.leases()]: [lease('plndr-cp-lock', 'node-3', { duration: 300 })],
+  [PATHS.leases('network')]: [
+    lease('plndr-svcs-lock', 'node-1', { namespace: 'network', duration: 300 }),
+  ],
 };

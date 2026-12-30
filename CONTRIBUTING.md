@@ -24,6 +24,7 @@ CI runs these, and all of them have to pass:
 pnpm run tsc
 pnpm run lint
 pnpm run format:check
+pnpm run i18n:check
 pnpm run test:coverage
 pnpm run build
 pnpm run validate:artifacthub
@@ -35,10 +36,17 @@ pnpm run audit:ci
 - Follow Headlamp's [plugin development guide](https://headlamp.dev/docs/latest/development/plugins/). Use what Headlamp provides before writing your own.
 - Function components only, and no `any`.
 - Import from `@kinvolk/headlamp-plugin/lib` and `@kinvolk/headlamp-plugin/lib/CommonComponents`. Do not import Material UI or another component library directly.
-- Pages get their data from `useKubeVipContext()`.
+- Use `useKubeVipContext()` for Services, `useNodeData()` for Nodes and `useConfiguration()` for Overview and Configuration.
 - Never show a setting of kube-vip without `redact()` in `src/api/settings.ts`.
-- Use documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`) in tests and examples.
+- Use synthetic fixtures and documentation addresses (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`) in tests and examples.
+- For GitHub and Artifact Hub, capture only a demo populated from fixtures. Check the whole image, including the browser, menus, tooltips and metadata. Remove identifying details, tokens, real hostnames and cluster data from every attachment, sample and release note.
 - Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.
+
+## Translation
+
+Use `useText()` inside components and pass English literals to `t()`. Mark static column titles, labels and reasons with `msg()`. Pass resource names as interpolation values. Keep table IDs independent of the selected language.
+
+Headlamp loads the locales declared in `package.json`. Run `pnpm run i18n` after changing messages, translate new entries in `locales/<language>/translation.json` and run `pnpm run i18n:check`. The extractor uses the project's TypeScript parser. CI verifies coverage and interpolation placeholders.
 
 ## Tests
 

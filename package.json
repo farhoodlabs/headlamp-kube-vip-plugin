@@ -13,6 +13,7 @@
   "author": "farhoodlabs",
   "license": "Apache-2.0",
   "headlamp": {
+    "i18n": ["es"],
     "extraDist": {
       "LICENSE": "LICENSE",
       "README.md": "README.md"
@@ -23,9 +24,12 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "i18n": "node scripts/i18n.mjs",
+    "i18n:check": "node scripts/i18n.mjs --check",
     "start": "headlamp-plugin start",
     "build": "headlamp-plugin build",
     "package": "headlamp-plugin package",
+    "check:package": "node scripts/check-package.mjs",
     "tsc": "tsc --noEmit",
     "lint": "eslint --ext .ts,.tsx --max-warnings 0 src/",
     "lint:fix": "eslint --ext .ts,.tsx --fix src/",
@@ -48,7 +52,7 @@
     "@types/react": "^18.0.0",
     "@types/react-dom": "^18.0.0",
     "@typescript-eslint/eslint-plugin": "^8.59.2",
-    "@vitest/coverage-v8": "^3.2.7",
+    "@vitest/coverage-v8": "^4.1.12",
     "audit-ci": "8.1.1",
     "eslint": "^8.57.0",
     "eslint-config-prettier": "^9.1.2",
@@ -67,7 +71,7 @@
     "react-redux": "^9.2.0",
     "react-router-dom": "^5.3.0",
     "typescript": "~5.6.2",
-    "vitest": "^3.2.7",
+    "vitest": "^4.1.12",
     "yaml": "^2.8.1"
   },
   "pnpm": {
@@ -85,6 +89,18 @@
       "@kinvolk/headlamp-plugin>i18next-parser": "-",
       "@kinvolk/headlamp-plugin>msw-storybook-addon": "-",
       "@kinvolk/headlamp-plugin>storybook": "-",
+      "@babel/core@7": "^7.29.6",
+      "@kinvolk/headlamp-plugin>vitest": "-",
+      "@kinvolk/headlamp-plugin>@vitest/coverage-istanbul": "-",
+      "i18next@23": "^26.3.4",
+      "minimatch@9": "^11.0.8",
+      "minimatch@10": "^11.0.8",
+      "pbkdf2@3": "^3.1.7",
+      "qs@6": "^6.16.1",
+      "semver@5": "^5.7.3",
+      "semver@6": "^6.3.2",
+      "semver@7": "^7.8.6",
+      "terser@5": "^5.51.3",
       "brace-expansion@1": "^1.1.20",
       "brace-expansion@2": "^2.1.6",
       "brace-expansion@5": "^5.0.11",

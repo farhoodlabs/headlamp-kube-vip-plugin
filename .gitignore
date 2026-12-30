@@ -12,3 +12,10 @@ e2e/.auth/
 playwright-report/
 test-results/
 coverage/
+
+# Personal editor and agent configuration
+.mcp.json
+.claude/settings.local.json
+.claude/agents/agent-installer.md
+.claude/agents/agent-organizer.md
+.claude/agents/multi-agent-coordinator.md

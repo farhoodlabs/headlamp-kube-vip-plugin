@@ -47,6 +47,7 @@ jobs:
 
       - name: Check
         run: |
+          pnpm run i18n:check
           pnpm run lint
           pnpm run tsc
           pnpm run test:coverage
@@ -58,7 +59,7 @@ jobs:
           pnpm run package
           node scripts/prepare-release.mjs "kube-vip-$VERSION.tar.gz"
           pnpm run validate:artifacthub
-          tar -tzf "kube-vip-$VERSION.tar.gz" | tee /dev/stderr | grep -q '/main.js$'
+          pnpm run check:package
 
       - name: Tag and publish
         run: |

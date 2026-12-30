@@ -1,5 +1,6 @@
 /** Finds kube-vip and its cloud provider, however they were installed. */
 
+import { msg } from '../messages';
 import {
   DaemonSet,
   Deployment,
@@ -54,7 +55,12 @@ export function findInstallations(daemonSets: DaemonSet[], pods: Pod[]): Install
   const podsByOwner = new Map<string, Pod[]>();
   for (const pod of pods) {
     if (!findContainer(pod.spec, KUBE_VIP_IMAGES)) continue;
-    const owner = pod.metadata.ownerReferences?.find(({ kind }) => kind === 'DaemonSet')?.name;
+    if (pod.status?.phase === 'Succeeded' || pod.status?.phase === 'Failed') continue;
+    const owners = pod.metadata.ownerReferences ?? [];
+    const owner = owners.find(({ kind }) => kind === 'DaemonSet')?.name;
+    const mirror = pod.metadata.annotations?.['kubernetes.io/config.mirror'];
+    if (!owner && !owners.some(ref => ref.kind === 'Node') && !(mirror && owners.length === 0))
+      continue;
     const key = `${pod.metadata.namespace}/${owner ?? ''}`;
     podsByOwner.set(key, [...(podsByOwner.get(key) ?? []), pod]);
   }
@@ -120,8 +126,8 @@ export function health({ desired, ready }: { desired: number; ready: number }): 
   status: 'success' | 'warning' | 'error';
   text: string;
 } {
-  if (desired === 0) return { status: 'warning', text: 'No pods scheduled' };
-  if (ready >= desired) return { status: 'success', text: 'Healthy' };
-  if (ready > 0) return { status: 'warning', text: 'Degraded' };
-  return { status: 'error', text: 'Not ready' };
+  if (desired === 0) return { status: 'warning', text: msg('No pods scheduled') };
+  if (ready >= desired) return { status: 'success', text: msg('Healthy') };
+  if (ready > 0) return { status: 'warning', text: msg('Degraded') };
+  return { status: 'error', text: msg('Not ready') };
 }

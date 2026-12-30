@@ -5,10 +5,12 @@ import React from 'react';
 import { Service } from '../api/k8s';
 import { useKubeVipInstallations } from '../api/KubeVipDataContext';
 import { describeService, kubeVipAnnotations, UNKNOWN } from '../api/services';
+import { useText } from '../i18n';
 import { NodeLink } from './common/links';
 import { Addresses } from './common/serviceColumns';
 
 export default function ServiceDetailSection({ service }: { service: Service }) {
+  const t = useText();
   const { installations, loading, errors } = useKubeVipInstallations();
   if (loading) return null;
 
@@ -19,25 +21,25 @@ export default function ServiceDetailSection({ service }: { service: Service }) 
 
   const handled =
     info.notHandled === null
-      ? 'Yes'
+      ? t('Yes')
       : info.notHandled === UNKNOWN
-      ? UNKNOWN
-      : `No. ${info.notHandled}.`;
+      ? t(UNKNOWN)
+      : t('No. {{reason}}.', { reason: t(info.notHandled, info.reasonValues) });
   return (
     <SectionBox title="kube-vip">
       <NameValueTable
         rows={[
           {
-            name: 'Handled by kube-vip',
+            name: t('Handled by kube-vip'),
             value: handled,
           },
           {
-            name: 'Address',
+            name: t('Address'),
             value: <Addresses info={info} />,
             hide: info.notHandled !== null,
           },
           {
-            name: 'Announced by',
+            name: t('Announced by'),
             value: <NodeLink name={info.host} />,
             hide: info.notHandled !== null,
           },

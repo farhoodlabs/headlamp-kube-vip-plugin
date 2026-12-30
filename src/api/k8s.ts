@@ -35,7 +35,7 @@ export interface Container {
   command?: string[];
   args?: string[];
   env?: EnvVar[];
-  envFrom?: { secretRef?: { name?: string }; configMapRef?: { name?: string } }[];
+  envFrom?: { prefix?: string; secretRef?: { name?: string }; configMapRef?: { name?: string } }[];
 }
 
 export interface PodSpec {
@@ -156,4 +156,18 @@ export function isControlPlaneNode({ metadata }: Node): boolean {
 
 export function nodeInternalIP(node: Node): string {
   return node.status?.addresses?.find(a => a.type === 'InternalIP')?.address ?? '—';
+}
+
+/** Browser URL parsing canonicalizes valid IPv6 without changing DNS names. */
+export function normalizeAddress(value: string): string {
+  if (!value.includes(':') || !/^[a-f\d:.]+$/i.test(value)) return value;
+  try {
+    return new URL(`http://[${value}]/`).hostname.slice(1, -1);
+  } catch {
+    return value;
+  }
+}
+
+export function labelAddress(value: string): string {
+  return normalizeAddress(/^[a-f\d]{32}$/i.test(value) ? value.match(/.{4}/g)!.join(':') : value);
 }
