@@ -87,16 +87,23 @@ export default function ServicesPage() {
             {
               label: 'Name',
               getter: s => (
-                <a
-                  href="#"
-                  onClick={e => {
-                    e.preventDefault();
-                    history.push(`${location.pathname}#${s.metadata.namespace}/${s.metadata.name}`);
+                <button
+                  type="button"
+                  onClick={() =>
+                    history.push(`${location.pathname}#${s.metadata.namespace}/${s.metadata.name}`)
+                  }
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    font: 'inherit',
+                    padding: 0,
+                    textDecoration: 'underline',
                   }}
-                  style={{ color: 'var(--mui-palette-primary-main, #1976d2)', cursor: 'pointer' }}
                 >
                   {s.metadata.name}
-                </a>
+                </button>
               ),
             },
             { label: 'Namespace', getter: s => s.metadata.namespace ?? '—' },

@@ -1,0 +1,12 @@
+{
+  // audit-ci 8+ takes all of its options from this file; it has no CLI flags.
+  "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
+  "package-manager": "pnpm",
+
+  // Fails CI on high or critical advisories anywhere in the tree, dev tooling included.
+  // Prefer a dependency bump or a `pnpm.overrides` entry in package.json. Allowlist an
+  // advisory only when no patched version exists, and say why next to it.
+  "high": true,
+  "report-type": "important",
+  "allowlist": []
+}

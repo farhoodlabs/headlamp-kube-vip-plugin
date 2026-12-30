@@ -1,26 +1,82 @@
 name: Release
 
+# Builds and publishes a release from main, and pushes a branch that updates the version
+# in package.json, artifacthub-pkg.yml and CHANGELOG.md. ArtifactHub reads
+# artifacthub-pkg.yml from main, so it lists the release once that branch is merged.
+
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.0)'
+        description: 'Release version (e.g. 1.1.0)'
         required: true
         type: string
-  repository_dispatch:
-    types: [release]
 
 permissions:
   contents: write
-  pull-requests: write
+  actions: write
 
 jobs:
   release:
-    uses: privilegedescalation/.github/.github/workflows/plugin-release.yaml@main
-    secrets:
-      RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-    with:
-      version: ${{ inputs.version || github.event.client_payload.version }}
-      upstream-repo: 'kube-vip/kube-vip'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Validate version
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not X.Y.Z"
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "::error::Tag v$VERSION already exists"
+            exit 1
+          fi
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          # No cache: a release should not use files another run could have written.
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check
+        run: |
+          pnpm run lint
+          pnpm run tsc
+          pnpm run test:coverage
+
+      - name: Build and package
+        run: |
+          pnpm version "$VERSION" --no-git-tag-version --allow-same-version
+          pnpm run build
+          pnpm run package
+          node scripts/prepare-release.mjs "kube-vip-$VERSION.tar.gz"
+          pnpm run validate:artifacthub
+          tar -tzf "kube-vip-$VERSION.tar.gz" | tee /dev/stderr | grep -q '/main.js$'
+
+      - name: Tag and publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "release/v$VERSION"
+          git commit -m "release: v$VERSION" package.json pnpm-lock.yaml artifacthub-pkg.yml CHANGELOG.md
+          git tag "v$VERSION"
+          git push origin "release/v$VERSION" "v$VERSION"
+          gh release create "v$VERSION" --title "v$VERSION" --generate-notes "kube-vip-$VERSION.tar.gz"
+
+      - name: Prepare the version bump PR
+        run: |
+          # A branch pushed with this token does not start workflows by itself.
+          gh workflow run ci.yaml --ref "release/v$VERSION"
+          gh workflow run topology-hygiene.yaml --ref "release/v$VERSION"
+          # Opening the PR from here needs a repository setting that would also let
+          # workflows approve PRs, so link to it instead.
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...release/v$VERSION?expand=1&title=release:%20v$VERSION"
+          echo "::notice title=Next step::Open and merge the version bump PR: $URL"
+          echo "Published v$VERSION. ArtifactHub lists it once the [version bump PR]($URL) is merged." >> "$GITHUB_STEP_SUMMARY"
