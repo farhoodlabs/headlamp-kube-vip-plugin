@@ -18,13 +18,22 @@ export interface Column<T> {
   width?: string | number;
 }
 
+/**
+ * The time since a date. Headlamp before 0.43 goes on showing the first date a label was
+ * given, so a new date gets a new label. Dates change when leases are renewed, and when
+ * sorting a table puts another object in the same row.
+ */
+export function Since({ date }: { date: string }) {
+  return <DateLabel key={date} date={date} format="mini" />;
+}
+
 /** Sorts by creation time, which orders ages correctly where their text would not. */
 export function ageColumn<T>(getObject: (item: T) => KubeObject): Column<T> {
   const created = (item: T) => getObject(item).metadata.creationTimestamp;
   return {
     label: 'Age',
     value: item => -new Date(created(item) ?? 0).getTime(),
-    render: item => <DateLabel date={created(item) ?? ''} format="mini" />,
+    render: item => <Since date={created(item) ?? ''} />,
     width: 'min-content',
   };
 }

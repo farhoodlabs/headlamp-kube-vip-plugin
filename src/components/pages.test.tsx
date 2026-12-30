@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Pod } from '../api/k8s';
 import {
   ApiObjects,
   controlPlaneOnly,
@@ -289,6 +290,65 @@ describe('Configuration', () => {
       [PATHS.leases()]: [lease('plndr-cp-lock', 'node-1', { renewed: daysAgo(1) })],
     });
     expect(cellsOf('plndr-cp-lock')[3]).toBe('Expired');
+  });
+});
+
+describe('ages', () => {
+  beforeEach(() => {
+    // Under test, Headlamp shows the same age for every date.
+    vi.stubEnv('UNDER_TEST', 'false');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
+
+  const secondsAgo = (seconds: number) => daysAgo(seconds / (24 * 3600));
+
+  it('follows a change of leader without reloading the page', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = await open(ConfigPage, {
+      ...controlPlaneOnly,
+      [PATHS.leases()]: [lease('plndr-cp-lock', 'node-1', { renewed: secondsAgo(40) })],
+    });
+    expect(cellsOf('plndr-cp-lock')[3]).toBe('node-1');
+    expect(cellsOf('plndr-cp-lock')[5]).toMatch(/^4\ds/);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+      api.objects = {
+        ...controlPlaneOnly,
+        [PATHS.leases()]: [lease('plndr-cp-lock', 'node-2', { renewed: secondsAgo(-5) })],
+      };
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    expect(cellsOf('plndr-cp-lock')[3]).toBe('node-2');
+    expect(cellsOf('plndr-cp-lock')[5]).toMatch(/^\ds/);
+  });
+
+  it('keeps the age of each pod when the table is sorted', async () => {
+    const pods = (controlPlaneOnly[PATHS.pods()] as Pod[]).filter(({ metadata }) =>
+      metadata.name.startsWith('kube-vip')
+    );
+    await open(OverviewPage, {
+      ...controlPlaneOnly,
+      [PATHS.pods()]: pods.map((pod, index) => ({
+        ...pod,
+        metadata: { ...pod.metadata, creationTimestamp: daysAgo(index + 1) },
+      })),
+    });
+    const ages = () => pods.map(({ metadata }) => cellsOf(metadata.name).at(-1));
+    const names = () =>
+      screen.getAllByRole('link', { name: /^kube-vip-\d$/ }).map(a => a.textContent);
+    const [before, order] = [ages(), names()];
+    expect(new Set(before).size).toBe(pods.length);
+
+    for (let clicks = 0; clicks < 2; clicks++) {
+      const header = screen.getByRole('columnheader', { name: /^Pod/ });
+      fireEvent.click(within(header).getByRole('button'));
+    }
+    expect(names()).not.toEqual(order);
+    expect(ages()).toEqual(before);
   });
 });
 
