@@ -1,6 +1,7 @@
 // Check the actual archive before publication, including everything copied by the SDK.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 const path = `kube-vip-${pkg.version}.tar.gz`;
@@ -16,11 +17,14 @@ const expected = [
   ...pkg.headlamp.i18n.map(locale => `locales/${locale}/translation.json`),
 ];
 const missing = new Set(expected);
+// The Headlamp CLI uses the checkout directory as the archive root.
+const prefix = basename(process.cwd()) + '/';
 
 for (const file of files) {
-  const name = file.replace(/^headlamp-kube-vip-plugin\//, '');
+  if (!file.startsWith(prefix)) throw Error('Unexpected package root');
+  const name = file.slice(prefix.length);
   if (!missing.delete(name)) throw Error('Unexpected or duplicate archive entry');
-  const content = execFileSync('tar', ['-xOzf', path, file]);
+  const content = execFileSync('tar', ['-xOzf', path, '--', file]);
   if (!content.equals(readFileSync(name === 'main.js' ? 'dist/main.js' : name))) {
     throw Error(`Packaged ${name} differs from the checked source`);
   }
