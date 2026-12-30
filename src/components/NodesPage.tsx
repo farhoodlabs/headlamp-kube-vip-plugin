@@ -1,144 +1,111 @@
-/**
- * NodesPage — cluster nodes with kube-vip VIP assignments.
- *
- * Shows all nodes with their roles, readiness, kube-vip pod status,
- * and any VIP labels applied by kube-vip.
- */
+/** Nodes: where kube-vip runs, what each node leads and which addresses it announces. */
 
-import {
-  Loader,
-  NameValueTable,
-  SectionBox,
-  SectionHeader,
-  SimpleTable,
-  StatusLabel,
-} from '@kinvolk/headlamp-plugin/lib/CommonComponents';
-import React from 'react';
-import {
-  formatAge,
-  getNodeInternalIP,
-  getNodeVipLabel,
-  isControlPlaneNode,
-  isNodeReady,
-  phaseToStatus,
-} from '../api/k8s';
+import { Loader, SectionBox, StatusLabel } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import React, { useMemo } from 'react';
+import { isControlPlaneNode, isReady, Node, nodeInternalIP, Pod } from '../api/k8s';
 import { useKubeVipContext } from '../api/KubeVipDataContext';
+import { CONTROL_PLANE_ROLE } from '../api/leases';
+import DataErrors from './common/DataErrors';
+import { NodeLink, ObjectLink } from './common/links';
+import NotInstalled from './common/NotInstalled';
+import { ageColumn, Column, FullTable, PodStatus } from './common/tables';
+
+const HAS_IP_LABEL = 'kube-vip.io/has-ip';
+
+interface NodeRow {
+  node: Node;
+  pods: Pod[];
+  leads: string[];
+  addresses: string[];
+}
+
+function nodeStatus({ node }: NodeRow): string {
+  const state = isReady(node) ? 'Ready' : 'Not ready';
+  return node.spec?.unschedulable ? `${state}, cordoned` : state;
+}
+
+const COLUMNS: Column<NodeRow>[] = [
+  {
+    label: 'Name',
+    value: ({ node }) => node.metadata.name,
+    render: ({ node }) => <NodeLink name={node.metadata.name} />,
+    width: 'auto',
+  },
+  { label: 'Role', value: ({ node }) => (isControlPlaneNode(node) ? 'Control plane' : 'Worker') },
+  { label: 'Internal IP', value: ({ node }) => nodeInternalIP(node) },
+  {
+    label: 'Status',
+    value: nodeStatus,
+    render: row => (
+      <StatusLabel
+        status={!isReady(row.node) ? 'error' : row.node.spec?.unschedulable ? 'warning' : 'success'}
+      >
+        {nodeStatus(row)}
+      </StatusLabel>
+    ),
+    width: 'auto',
+  },
+  {
+    label: 'kube-vip pod',
+    value: ({ pods }) => pods.map(pod => pod.metadata.name).join(', ') || '—',
+    render: ({ pods }) =>
+      pods.length === 0
+        ? '—'
+        : pods.map(pod => (
+            <div key={pod.metadata.name}>
+              <ObjectLink route="Pod" object={pod} /> <PodStatus pod={pod} />
+            </div>
+          )),
+    width: 'auto',
+  },
+  { label: 'Leads', value: ({ leads }) => leads.join(', ') || '—' },
+  { label: 'Announces', value: ({ addresses }) => addresses.join(', ') || '—' },
+  ageColumn(({ node }) => node),
+];
 
 export default function NodesPage() {
-  const { nodes, kubeVipPods, leases, loading, error } = useKubeVipContext();
+  const { installed, installations, nodes, leases, services, loading, errors } =
+    useKubeVipContext();
 
-  if (loading) {
-    return <Loader title="Loading nodes..." />;
-  }
-
-  if (error) {
-    return (
-      <SectionBox title="Error">
-        <NameValueTable
-          rows={[{ name: 'Status', value: <StatusLabel status="error">{error}</StatusLabel> }]}
-        />
-      </SectionBox>
+  const rows = useMemo<NodeRow[]>(() => {
+    const pods = installations.flatMap(installation => installation.pods);
+    const controlPlaneAddresses = installations.flatMap(({ settings }) =>
+      settings.isOn('cp_enable') ? settings.controlPlaneAddress ?? [] : []
     );
-  }
+    return nodes
+      .map(node => {
+        const { name, labels } = node.metadata;
+        const leads = leases.flatMap(({ role, leader }) => (role && leader === name ? [role] : []));
+        const labelled = labels?.[HAS_IP_LABEL];
+        const addresses = [
+          ...(leads.includes(CONTROL_PLANE_ROLE) ? controlPlaneAddresses : []),
+          ...(labelled ? [labelled] : []),
+          ...services
+            .filter(({ notHandled, host }) => notHandled === null && host === name)
+            .flatMap(({ assigned }) => assigned),
+        ];
+        return {
+          node,
+          pods: pods.filter(pod => pod.spec?.nodeName === name),
+          leads,
+          addresses: [...new Set(addresses)],
+        };
+      })
+      .sort((a, b) => b.pods.length - a.pods.length);
+  }, [installations, nodes, leases, services]);
 
-  // Build a map of node → kube-vip pod
-  const podByNode = new Map<string, (typeof kubeVipPods)[0]>();
-  for (const pod of kubeVipPods) {
-    if (pod.spec?.nodeName) {
-      podByNode.set(pod.spec.nodeName, pod);
-    }
-  }
+  if (loading) return <Loader title="Loading nodes" />;
 
-  // Determine leader from leases
-  const leaderIdentities = new Set<string>();
-  for (const lease of leases) {
-    if (lease.spec?.holderIdentity) {
-      leaderIdentities.add(lease.spec.holderIdentity);
-    }
-  }
-
-  const controlPlane = nodes.filter(isControlPlaneNode);
-  const workers = nodes.filter(n => !isControlPlaneNode(n));
-
+  const relevantErrors = errors.filter(({ resource }) =>
+    ['daemonsets', 'pods', 'services', 'nodes', 'leases'].includes(resource)
+  );
   return (
     <>
-      <SectionHeader title="kube-vip — Nodes" />
-
-      {controlPlane.length > 0 && (
-        <SectionBox title={`Control Plane Nodes (${controlPlane.length})`}>
-          <SimpleTable
-            columns={[
-              { label: 'Name', getter: n => n.metadata.name },
-              { label: 'IP', getter: n => getNodeInternalIP(n) },
-              {
-                label: 'Ready',
-                getter: n => (
-                  <StatusLabel status={isNodeReady(n) ? 'success' : 'error'}>
-                    {isNodeReady(n) ? 'Ready' : 'NotReady'}
-                  </StatusLabel>
-                ),
-              },
-              {
-                label: 'kube-vip Pod',
-                getter: n => {
-                  const pod = podByNode.get(n.metadata.name);
-                  if (!pod) return '—';
-                  return (
-                    <StatusLabel status={phaseToStatus(pod.status?.phase)}>
-                      {pod.status?.phase ?? 'Unknown'}
-                    </StatusLabel>
-                  );
-                },
-              },
-              {
-                label: 'Leader',
-                getter: n =>
-                  leaderIdentities.has(n.metadata.name) ? (
-                    <StatusLabel status="success">Leader</StatusLabel>
-                  ) : (
-                    '—'
-                  ),
-              },
-              { label: 'VIP Label', getter: n => getNodeVipLabel(n) ?? '—' },
-              { label: 'Kubelet', getter: n => n.status?.nodeInfo?.kubeletVersion ?? '—' },
-              { label: 'Age', getter: n => formatAge(n.metadata.creationTimestamp) },
-            ]}
-            data={controlPlane}
-          />
-        </SectionBox>
-      )}
-
-      {workers.length > 0 && (
-        <SectionBox title={`Worker Nodes (${workers.length})`}>
-          <SimpleTable
-            columns={[
-              { label: 'Name', getter: n => n.metadata.name },
-              { label: 'IP', getter: n => getNodeInternalIP(n) },
-              {
-                label: 'Ready',
-                getter: n => (
-                  <StatusLabel status={isNodeReady(n) ? 'success' : 'error'}>
-                    {isNodeReady(n) ? 'Ready' : 'NotReady'}
-                  </StatusLabel>
-                ),
-              },
-              {
-                label: 'kube-vip Pod',
-                getter: n => {
-                  const pod = podByNode.get(n.metadata.name);
-                  if (!pod) return '—';
-                  return (
-                    <StatusLabel status={phaseToStatus(pod.status?.phase)}>
-                      {pod.status?.phase ?? 'Unknown'}
-                    </StatusLabel>
-                  );
-                },
-              },
-              { label: 'Kubelet', getter: n => n.status?.nodeInfo?.kubeletVersion ?? '—' },
-              { label: 'Age', getter: n => formatAge(n.metadata.creationTimestamp) },
-            ]}
-            data={workers}
-          />
+      <DataErrors errors={relevantErrors} />
+      {installed === false && <NotInstalled />}
+      {rows.length > 0 && (
+        <SectionBox title={`Nodes (${rows.length})`}>
+          <FullTable columns={COLUMNS} data={rows} />
         </SectionBox>
       )}
     </>

@@ -1,95 +1,43 @@
-/**
- * ServiceDetailSection — injected into Headlamp's native Service detail view.
- *
- * Displays kube-vip-specific information for LoadBalancer services:
- * VIP assignments, annotations, egress status.
- */
+/** kube-vip's part of a Service, added to Headlamp's own Service page. */
 
-import {
-  NameValueTable,
-  SectionBox,
-  StatusLabel,
-} from '@kinvolk/headlamp-plugin/lib/CommonComponents';
+import { NameValueTable, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
-import {
-  ANNOTATION_LOADBALANCER_IPS,
-  getServiceVIPs,
-  getVipHost,
-  isEgressEnabled,
-  isServiceIgnored,
-  KUBE_VIP_ANNOTATION_PREFIX,
-} from '../api/k8s';
-import { useKubeVipContext } from '../api/KubeVipDataContext';
+import { Service } from '../api/k8s';
+import { useKubeVipInstallations } from '../api/KubeVipDataContext';
+import { describeService, kubeVipAnnotations } from '../api/services';
+import { NodeLink } from './common/links';
+import { Addresses } from './common/serviceColumns';
 
-interface ServiceDetailSectionProps {
-  resource: { metadata: { name: string; namespace?: string }; spec?: { type?: string } };
-}
-
-export default function ServiceDetailSection({ resource }: ServiceDetailSectionProps) {
-  const { loadBalancerServices, loading } = useKubeVipContext();
-
+export default function ServiceDetailSection({ service }: { service: Service }) {
+  const { installed, installations, loading } = useKubeVipInstallations();
   if (loading) return null;
 
-  // Only show for LoadBalancer services
-  if (resource.spec?.type !== 'LoadBalancer') return null;
-
-  // Find the matching service in our filtered list
-  const svc = loadBalancerServices.find(
-    s =>
-      s.metadata.name === resource.metadata.name &&
-      s.metadata.namespace === resource.metadata.namespace
-  );
-
-  if (!svc) return null;
-
-  // Check if this service has any kube-vip annotations
-  const annotations = svc.metadata.annotations ?? {};
-  const hasKubeVipAnnotations = Object.keys(annotations).some(k =>
-    k.startsWith(KUBE_VIP_ANNOTATION_PREFIX)
-  );
-
-  // If no kube-vip annotations, still show VIP info from status
-  const vips = getServiceVIPs(svc);
-  if (!hasKubeVipAnnotations && vips.length === 0) return null;
-
-  const vipHost = getVipHost(svc);
-  const kubeVipAnnotations = Object.entries(annotations).filter(([key]) =>
-    key.startsWith(KUBE_VIP_ANNOTATION_PREFIX)
-  );
+  const info = describeService(service, installed === null ? null : installations);
+  const annotations = kubeVipAnnotations(service);
+  // A Service that has nothing to do with kube-vip is not worth a section.
+  if (info.notHandled !== null && annotations.length === 0) return null;
 
   return (
-    <SectionBox title="kube-vip Details">
+    <SectionBox title="kube-vip">
       <NameValueTable
         rows={[
           {
-            name: 'VIP',
-            value: vips.length > 0 ? vips.join(', ') : 'Pending',
+            name: 'Handled by kube-vip',
+            value: info.notHandled ? `No. ${info.notHandled}.` : 'Yes',
           },
-          ...(vipHost ? [{ name: 'VIP Host Node', value: vipHost }] : []),
-          ...(isEgressEnabled(svc)
-            ? [
-                {
-                  name: 'Egress',
-                  value: <StatusLabel status="success">Enabled</StatusLabel>,
-                },
-              ]
-            : []),
-          ...(isServiceIgnored(svc)
-            ? [
-                {
-                  name: 'Ignored',
-                  value: (
-                    <StatusLabel status="warning">kube-vip is ignoring this service</StatusLabel>
-                  ),
-                },
-              ]
-            : []),
-          ...kubeVipAnnotations
-            .filter(([key]) => key !== ANNOTATION_LOADBALANCER_IPS)
-            .map(([key, value]) => ({
-              name: key.replace(KUBE_VIP_ANNOTATION_PREFIX, ''),
-              value,
-            })),
+          {
+            name: 'Address',
+            value: <Addresses info={info} />,
+            hide: info.notHandled !== null,
+          },
+          {
+            name: 'Announced by',
+            value: <NodeLink name={info.host} />,
+            hide: info.notHandled !== null,
+          },
+          ...annotations
+            .filter(([name]) => name !== 'vipHost')
+            .map(([name, value]) => ({ name, value })),
         ]}
       />
     </SectionBox>

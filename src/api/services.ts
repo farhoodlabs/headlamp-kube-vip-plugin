@@ -1,0 +1,105 @@
+/** Works out which Services kube-vip load-balances, and with which addresses. */
+
+import { Installation } from './installations';
+import { Service } from './k8s';
+
+export const ANNOTATION_PREFIX = 'kube-vip.io/';
+export const ANNOTATIONS = {
+  addresses: `${ANNOTATION_PREFIX}loadbalancerIPs`,
+  egress: `${ANNOTATION_PREFIX}egress`,
+  host: `${ANNOTATION_PREFIX}vipHost`,
+  ignore: `${ANNOTATION_PREFIX}ignore`,
+  lease: `${ANNOTATION_PREFIX}leaseName`,
+} as const;
+
+const DEFAULT_CLASS = 'kube-vip.io/kube-vip-class';
+/** Requests an address from DHCP. */
+const DHCP_ADDRESS = '0.0.0.0';
+
+export interface LoadBalancerService {
+  service: Service;
+  /** Why kube-vip leaves the Service alone, or null when it handles it. */
+  notHandled: string | null;
+  /** Addresses in use, as reported in the Service's status. */
+  assigned: string[];
+  /** Addresses that were asked for but are not in use. */
+  missing: string[];
+  /** The node that announces the addresses, when kube-vip recorded one. */
+  host?: string;
+}
+
+export function isLoadBalancer(service: Service): boolean {
+  return service.spec?.type === 'LoadBalancer';
+}
+
+/** The kube-vip annotations of a Service, without their prefix. */
+export function kubeVipAnnotations({ metadata }: Service): [string, string][] {
+  return Object.entries(metadata.annotations ?? {})
+    .filter(([name]) => name.startsWith(ANNOTATION_PREFIX))
+    .map(([name, value]) => [name.slice(ANNOTATION_PREFIX.length), value]);
+}
+
+function whyIgnoredBy({ settings }: Installation, service: Service): string | null {
+  const ownClass = settings.get('lb_class_name') ?? DEFAULT_CLASS;
+  const usedClass = service.spec?.loadBalancerClass;
+  const namespace = settings.get('svc_namespace');
+
+  if (!settings.isOn('svc_enable')) return 'Service load balancing is turned off in kube-vip';
+  if (namespace && namespace !== service.metadata.namespace) {
+    return `kube-vip only watches the namespace ${namespace}`;
+  }
+  if (usedClass && usedClass !== ownClass) return `Uses the load balancer class ${usedClass}`;
+  const needsClass =
+    settings.isOn('lb_class_only') || !settings.isOn('lb_class_legacy_handling', true);
+  if (!usedClass && needsClass) return `Does not use the load balancer class ${ownClass}`;
+  return null;
+}
+
+/**
+ * Why no kube-vip installation handles the Service, or null when one does. Pass null for
+ * the installations when they could not be loaded.
+ */
+export function whyNotHandled(
+  service: Service,
+  installations: Installation[] | null
+): string | null {
+  if (service.metadata.annotations?.[ANNOTATIONS.ignore] === 'true') {
+    return `Has the annotation ${ANNOTATIONS.ignore}`;
+  }
+  if (!installations) return 'Unknown, because the settings of kube-vip could not be loaded';
+  if (installations.length === 0) return 'kube-vip was not found';
+  // Where Services are on at all, the reason is more specific.
+  const active = installations.filter(({ settings }) => settings.isOn('svc_enable'));
+  const reasons = (active.length > 0 ? active : installations).map(installation =>
+    whyIgnoredBy(installation, service)
+  );
+  return reasons.includes(null) ? null : reasons[0];
+}
+
+function requestedAddresses({ metadata, spec }: Service): string[] {
+  const requested = metadata.annotations?.[ANNOTATIONS.addresses] ?? spec?.loadBalancerIP ?? '';
+  return requested
+    .split(',')
+    .map(address => address.trim())
+    .filter(address => address !== '' && address !== DHCP_ADDRESS);
+}
+
+export function describeService(
+  service: Service,
+  installations: Installation[] | null
+): LoadBalancerService {
+  const assigned = (service.status?.loadBalancer?.ingress ?? []).flatMap(({ ip, hostname }) =>
+    ip || hostname ? [ip || hostname!] : []
+  );
+  return {
+    service,
+    notHandled: whyNotHandled(service, installations),
+    assigned,
+    missing: requestedAddresses(service).filter(address => !assigned.includes(address)),
+    host: service.metadata.annotations?.[ANNOTATIONS.host],
+  };
+}
+
+export function formatPorts({ spec }: Service): string {
+  return (spec?.ports ?? []).map(p => `${p.port}/${p.protocol ?? 'TCP'}`).join(', ') || '—';
+}

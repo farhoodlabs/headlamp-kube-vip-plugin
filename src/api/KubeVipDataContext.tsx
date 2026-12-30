@@ -1,70 +1,135 @@
 /**
- * KubeVipDataContext — shared data provider for kube-vip Kubernetes resources.
+ * KubeVipDataContext — shared data provider for the plugin's pages.
  *
- * Fetches Services (LoadBalancer), Nodes, kube-vip DaemonSet/pods,
- * Leases, and the kubevip ConfigMap. Provides filtered data to all
- * child pages via React context.
+ * Everything is read through Headlamp's `useList` hooks, which cache each list, share it
+ * between mounted components and keep it current. The context value is the raw JSON of
+ * those objects, filtered to what belongs to kube-vip.
  */
 
-import { ApiProxy, K8s } from '@kinvolk/headlamp-plugin/lib';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { K8s } from '@kinvolk/headlamp-plugin/lib';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import {
-  DaemonSetStatus,
-  filterLoadBalancerServices,
-  IPPool,
-  isKubeList,
-  KUBE_VIP_CLOUD_PROVIDER_SELECTOR,
-  KUBE_VIP_CONFIGMAP_NAME,
-  KUBE_VIP_DAEMONSET_NAME,
-  KUBE_VIP_NAMESPACE,
-  KUBE_VIP_POD_SELECTOR,
-  KubeVipConfigMap,
-  KubeVipDaemonSet,
-  KubeVipLease,
-  KubeVipNode,
-  KubeVipPod,
-  KubeVipService,
-  parseIPPools,
+  CloudProvider,
+  DEFAULT_NAMESPACE,
+  findCloudProvider,
+  findInstallations,
+  Installation,
+  isKubeVipDaemonSet,
+} from './installations';
+import {
+  ConfigMap,
+  DaemonSet,
+  Deployment,
+  Lease,
+  Node,
+  Pod,
+  Service,
+  unwrapKubeObject,
 } from './k8s';
+import { describeLeases, LeaseInfo, leaseNamespaces } from './leases';
+import { AddressPools, parsePools } from './pools';
+import { describeService, isLoadBalancer, LoadBalancerService } from './services';
 
-// ---------------------------------------------------------------------------
-// Context shape
-// ---------------------------------------------------------------------------
+/** The lists the plugin loads, named as in Kubernetes RBAC rules. */
+export type ResourceName =
+  | 'daemonsets'
+  | 'pods'
+  | 'deployments'
+  | 'configmaps'
+  | 'services'
+  | 'nodes'
+  | 'leases';
 
-export interface KubeVipContextValue {
-  // kube-vip deployment
-  kubeVipInstalled: boolean;
-  daemonSetStatus: DaemonSetStatus | null;
-  kubeVipPods: KubeVipPod[];
-  cloudProviderPods: KubeVipPod[];
-
-  // Services managed by kube-vip (type: LoadBalancer)
-  loadBalancerServices: KubeVipService[];
-
-  // Nodes
-  nodes: KubeVipNode[];
-
-  // Leader election
-  leases: KubeVipLease[];
-
-  // IP pool configuration
-  ipPools: IPPool[];
-  configMapData: Record<string, string>;
-
-  // kube-vip configuration (from DaemonSet env vars)
-  kubeVipConfig: Record<string, string>;
-
-  // Loading / error state
-  loading: boolean;
-  error: string | null;
-
-  // Manual refresh trigger
-  refresh: () => void;
+export interface ResourceError {
+  resource: ResourceName;
+  /** HTTP status, when the API server answered. */
+  status?: number;
+  message: string;
 }
 
-// ---------------------------------------------------------------------------
-// Context
-// ---------------------------------------------------------------------------
+interface LoadedList<T> {
+  items: T[];
+  /** Nothing has arrived yet. */
+  loading: boolean;
+  /** A request is under way, so the items of some namespaces can still be missing. */
+  fetching: boolean;
+  error: ResourceError | null;
+}
+
+type ListResult = Iterable<unknown> & [unknown[] | null, Partial<ResourceError> | null];
+
+/** Turns the result of a `useList` hook into unwrapped, typed items. */
+function useLoadedList<T>(
+  resource: ResourceName,
+  result: ListResult & { isFetching: boolean }
+): LoadedList<T> {
+  const [items, error] = result as ListResult;
+  const unwrapped = useMemo(() => (items ?? []).map(unwrapKubeObject) as T[], [items]);
+  return {
+    items: unwrapped,
+    loading: items === null && !error,
+    fetching: result.isFetching,
+    error: error
+      ? { resource, status: error.status, message: error.message || 'Unknown error' }
+      : null,
+  };
+}
+
+/**
+ * Whether there is nothing complete to show yet. The first load waits for every request.
+ * Later ones, such as polling, happen in the background.
+ */
+function useFirstLoad(lists: Pick<LoadedList<unknown>, 'loading' | 'fetching'>[]): boolean {
+  const [loadedOnce, setLoadedOnce] = useState(false);
+  const loading = lists.some(list => list.loading);
+  const complete = !loading && !lists.some(list => list.fetching);
+  if (complete && !loadedOnce) setLoadedOnce(true);
+  return loading || !(complete || loadedOnce);
+}
+
+export interface KubeVipInstallations {
+  /** Whether kube-vip runs in the cluster, or null when that could not be determined. */
+  installed: boolean | null;
+  installations: Installation[];
+  /** True until there is a complete answer to show. */
+  loading: boolean;
+  errors: ResourceError[];
+}
+
+/** Finds the kube-vip workloads. Needs no provider, so it also serves Headlamp's own pages. */
+export function useKubeVipInstallations(): KubeVipInstallations {
+  const { DaemonSet: DaemonSets, Pod: Pods } = K8s.ResourceClasses;
+  const daemonSets = useLoadedList<DaemonSet>('daemonsets', DaemonSets.useList());
+  // Static pods run in kube-system. Listing the pods of the whole cluster would be slow.
+  const namespaces = useMemo(() => {
+    const found = daemonSets.items
+      .filter(isKubeVipDaemonSet)
+      .map(({ metadata }) => metadata.namespace ?? DEFAULT_NAMESPACE);
+    return [...new Set([DEFAULT_NAMESPACE, ...found])].sort();
+  }, [daemonSets.items]);
+  const pods = useLoadedList<Pod>('pods', Pods.useList({ namespace: namespaces }));
+  const installations = useMemo(
+    () => findInstallations(daemonSets.items, pods.items),
+    [daemonSets.items, pods.items]
+  );
+
+  const errors = [daemonSets, pods].flatMap(({ error }) => (error ? [error] : []));
+  return {
+    installed: installations.length > 0 || (errors.length > 0 ? null : false),
+    installations,
+    loading: useFirstLoad([daemonSets, pods]),
+    errors,
+  };
+}
+
+export interface KubeVipContextValue extends KubeVipInstallations {
+  cloudProvider: CloudProvider | null;
+  addressPools: AddressPools;
+  /** Every Service of type LoadBalancer, including those kube-vip does not handle. */
+  services: LoadBalancerService[];
+  nodes: Node[];
+  leases: LeaseInfo[];
+}
 
 const KubeVipContext = createContext<KubeVipContextValue | null>(null);
 
@@ -76,215 +141,69 @@ export function useKubeVipContext(): KubeVipContextValue {
   return ctx;
 }
 
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
+/** kube-vip renews its leases every few seconds, so they are polled rather than watched. */
+const LEASE_POLL_MS = 10_000;
 
 export function KubeVipDataProvider({ children }: { children: React.ReactNode }) {
-  // Async-fetched resources
-  const [kubeVipPods, setKubeVipPods] = useState<KubeVipPod[]>([]);
-  const [cloudProviderPods, setCloudProviderPods] = useState<KubeVipPod[]>([]);
-  const [daemonSetStatus, setDaemonSetStatus] = useState<DaemonSetStatus | null>(null);
-  const [leases, setLeases] = useState<KubeVipLease[]>([]);
-  const [configMapData, setConfigMapData] = useState<Record<string, string>>({});
-  const [kubeVipConfig, setKubeVipConfig] = useState<Record<string, string>>({});
-  const [asyncLoading, setAsyncLoading] = useState(true);
-  const [asyncError, setAsyncError] = useState<string | null>(null);
-  const [refreshKey, setRefreshKey] = useState(0);
+  const resources = K8s.ResourceClasses;
+  const kubeVip = useKubeVipInstallations();
+  const { installations, installed } = kubeVip;
 
-  // K8s resource hooks — Headlamp re-fetches on cluster changes automatically
-  const [allServices, svcError] = K8s.ResourceClasses.Service.useList({ namespace: '' });
-  const [allNodes, nodeError] = K8s.ResourceClasses.Node.useList();
+  const deployments = useLoadedList<Deployment>('deployments', resources.Deployment.useList());
+  const allServices = useLoadedList<Service>('services', resources.Service.useList());
+  const nodes = useLoadedList<Node>('nodes', resources.Node.useList());
 
-  const refresh = useCallback(() => {
-    setRefreshKey(k => k + 1);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function fetchAsync() {
-      setAsyncLoading(true);
-      setAsyncError(null);
-      try {
-        // kube-vip DaemonSet
-        try {
-          const ds = (await ApiProxy.request(
-            `/apis/apps/v1/namespaces/${KUBE_VIP_NAMESPACE}/daemonsets/${KUBE_VIP_DAEMONSET_NAME}`
-          )) as KubeVipDaemonSet;
-          if (!cancelled) {
-            setDaemonSetStatus(ds.status ?? null);
-            // Extract config from DaemonSet template env vars
-            const env = ds.spec?.template?.spec?.containers?.[0]?.env;
-            if (env) {
-              const config: Record<string, string> = {};
-              for (const e of env) {
-                if (e.value !== undefined) config[e.name] = e.value;
-              }
-              setKubeVipConfig(config);
-            }
-          }
-        } catch {
-          if (!cancelled) {
-            setDaemonSetStatus(null);
-            setKubeVipConfig({});
-          }
-        }
-
-        // kube-vip pods
-        try {
-          const podList = await ApiProxy.request(
-            `/api/v1/namespaces/${KUBE_VIP_NAMESPACE}/pods?labelSelector=${encodeURIComponent(
-              KUBE_VIP_POD_SELECTOR
-            )}`
-          );
-          if (!cancelled && isKubeList(podList)) {
-            setKubeVipPods(podList.items as KubeVipPod[]);
-          }
-        } catch {
-          // If label selector doesn't match, try listing all pods in kube-system
-          // and filtering by name prefix (for static pod deployments)
-          try {
-            const allPods = await ApiProxy.request(`/api/v1/namespaces/${KUBE_VIP_NAMESPACE}/pods`);
-            if (!cancelled && isKubeList(allPods)) {
-              const kvPods = (allPods.items as KubeVipPod[]).filter(p =>
-                p.metadata.name.startsWith('kube-vip')
-              );
-              setKubeVipPods(kvPods);
-            }
-          } catch {
-            if (!cancelled) setKubeVipPods([]);
-          }
-        }
-
-        // kube-vip-cloud-provider pods
-        try {
-          const cpList = await ApiProxy.request(
-            `/api/v1/namespaces/${KUBE_VIP_NAMESPACE}/pods?labelSelector=${encodeURIComponent(
-              KUBE_VIP_CLOUD_PROVIDER_SELECTOR
-            )}`
-          );
-          if (!cancelled && isKubeList(cpList)) {
-            setCloudProviderPods(cpList.items as KubeVipPod[]);
-          }
-        } catch {
-          if (!cancelled) setCloudProviderPods([]);
-        }
-
-        // Leases (kube-vip uses leases for leader election)
-        try {
-          const leaseList = await ApiProxy.request(
-            `/apis/coordination.k8s.io/v1/namespaces/${KUBE_VIP_NAMESPACE}/leases`
-          );
-          if (!cancelled && isKubeList(leaseList)) {
-            const kvLeases = (leaseList.items as KubeVipLease[]).filter(
-              l => l.metadata.name.startsWith('plndr-') || l.metadata.name.startsWith('kube-vip-')
-            );
-            setLeases(kvLeases);
-          }
-        } catch {
-          if (!cancelled) setLeases([]);
-        }
-
-        // kubevip ConfigMap (IP pool configuration)
-        try {
-          const cm = (await ApiProxy.request(
-            `/api/v1/namespaces/${KUBE_VIP_NAMESPACE}/configmaps/${KUBE_VIP_CONFIGMAP_NAME}`
-          )) as KubeVipConfigMap;
-          if (!cancelled) {
-            setConfigMapData(cm.data ?? {});
-          }
-        } catch {
-          if (!cancelled) setConfigMapData({});
-        }
-      } catch (err: unknown) {
-        if (!cancelled) {
-          setAsyncError(err instanceof Error ? err.message : String(err));
-        }
-      } finally {
-        if (!cancelled) setAsyncLoading(false);
-      }
-    }
-
-    void fetchAsync();
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshKey]);
-
-  // ---------------------------------------------------------------------------
-  // Derived / filtered values
-  // ---------------------------------------------------------------------------
-
-  const extractJsonData = (items: unknown[]): unknown[] =>
-    items.map(item =>
-      item && typeof item === 'object' && 'jsonData' in item
-        ? (item as { jsonData: unknown }).jsonData
-        : item
-    );
-
-  const loadBalancerServices = useMemo(() => {
-    if (!allServices) return [];
-    return filterLoadBalancerServices(extractJsonData(allServices as unknown[]));
-  }, [allServices]);
-
-  const nodes = useMemo(() => {
-    if (!allNodes) return [];
-    return extractJsonData(allNodes as unknown[]) as KubeVipNode[];
-  }, [allNodes]);
-
-  const ipPools = useMemo(() => parseIPPools(configMapData), [configMapData]);
-
-  // ---------------------------------------------------------------------------
-  // Combined loading / error state
-  // ---------------------------------------------------------------------------
-
-  const loading = asyncLoading || !allServices || !allNodes;
-
-  const errors: string[] = [];
-  if (svcError) errors.push(String(svcError));
-  if (nodeError) errors.push(String(nodeError));
-  if (asyncError) errors.push(asyncError);
-  const error = errors.length > 0 ? errors.join('; ') : null;
-
-  const kubeVipInstalled = kubeVipPods.length > 0 || daemonSetStatus !== null;
-
-  // ---------------------------------------------------------------------------
-  // Memoized context value
-  // ---------------------------------------------------------------------------
-
-  const value = useMemo<KubeVipContextValue>(
-    () => ({
-      kubeVipInstalled,
-      daemonSetStatus,
-      kubeVipPods,
-      cloudProviderPods,
-      loadBalancerServices,
-      nodes,
-      leases,
-      ipPools,
-      configMapData,
-      kubeVipConfig,
-      loading,
-      error,
-      refresh,
-    }),
-    [
-      kubeVipInstalled,
-      daemonSetStatus,
-      kubeVipPods,
-      cloudProviderPods,
-      loadBalancerServices,
-      nodes,
-      leases,
-      ipPools,
-      configMapData,
-      kubeVipConfig,
-      loading,
-      error,
-      refresh,
-    ]
+  const cloudProvider = useMemo(() => findCloudProvider(deployments.items), [deployments.items]);
+  const poolSource = cloudProvider?.configMap ?? { namespace: DEFAULT_NAMESPACE, name: 'kubevip' };
+  // As a list, because a ConfigMap that does not exist is an empty result and not an error.
+  const configMaps = useLoadedList<ConfigMap>(
+    'configmaps',
+    resources.ConfigMap.useList({
+      namespace: poolSource.namespace,
+      fieldSelector: `metadata.name=${poolSource.name}`,
+    })
   );
+
+  const services = useMemo(
+    () =>
+      allServices.items
+        .filter(isLoadBalancer)
+        .map(service => describeService(service, installed === null ? null : installations)),
+    [allServices.items, installations, installed]
+  );
+
+  const namespaces = useMemo(
+    () => leaseNamespaces(installations, services),
+    [installations, services]
+  );
+  const allLeases = useLoadedList<Lease>(
+    'leases',
+    resources.Lease.useList({ namespace: namespaces, refetchInterval: LEASE_POLL_MS })
+  );
+  // Compared with the time they were loaded, so that paused polling does not expire them.
+  const leasesLoadedAt = useMemo(
+    () => Date.now(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allLeases.items]
+  );
+  const leases = useMemo(
+    () => describeLeases(allLeases.items, installations, services, leasesLoadedAt),
+    [allLeases.items, installations, services, leasesLoadedAt]
+  );
+
+  const lists = [deployments, configMaps, allServices, nodes, allLeases];
+  // Not memoized: this component only renders again when one of the lists changed.
+  const value: KubeVipContextValue = {
+    installed,
+    installations,
+    cloudProvider,
+    addressPools: parsePools(configMaps.items[0]?.data),
+    services,
+    nodes: nodes.items,
+    leases,
+    loading: useFirstLoad([...lists, { loading: kubeVip.loading, fetching: false }]),
+    errors: [...kubeVip.errors, ...lists.flatMap(({ error }) => (error ? [error] : []))],
+  };
 
   return <KubeVipContext.Provider value={value}>{children}</KubeVipContext.Provider>;
 }

@@ -1,270 +1,128 @@
-/**
- * OverviewPage — main dashboard for the kube-vip plugin.
- *
- * Shows: deployment status, VIP mode, leader election, service/node counts,
- * IP pool summary, and pod health.
- */
+/** Overview: is kube-vip healthy, what does it do and which node leads. */
 
 import {
   Loader,
   NameValueTable,
   SectionBox,
-  SectionHeader,
-  SimpleTable,
   StatusLabel,
 } from '@kinvolk/headlamp-plugin/lib/CommonComponents';
 import React from 'react';
-import {
-  formatAge,
-  getServiceVIPs,
-  isControlPlaneNode,
-  isEgressEnabled,
-  isKubeVipService,
-  isPodReady,
-  KUBE_VIP_NAMESPACE,
-  phaseToStatus,
-} from '../api/k8s';
+import { health, Installation } from '../api/installations';
 import { useKubeVipContext } from '../api/KubeVipDataContext';
+import { CONTROL_PLANE_ROLE, LeaseInfo, SERVICES_ROLE } from '../api/leases';
+import DataErrors from './common/DataErrors';
+import { NamespacedLink, NodeLink, ObjectLink } from './common/links';
+import NotInstalled from './common/NotInstalled';
+import { HANDLED_COLUMNS } from './common/serviceColumns';
+import { CompactTable, POD_COLUMNS } from './common/tables';
 
-export default function OverviewPage() {
-  const {
-    kubeVipInstalled,
-    daemonSetStatus,
-    kubeVipPods,
-    cloudProviderPods,
-    loadBalancerServices,
-    nodes,
-    leases,
-    ipPools,
-    kubeVipConfig,
-    loading,
-    error,
-    refresh,
-  } = useKubeVipContext();
-
-  if (loading) {
-    return <Loader title="Loading kube-vip data..." />;
-  }
-
-  const controlPlaneNodes = nodes.filter(isControlPlaneNode);
-  const readyPods = kubeVipPods.filter(isPodReady);
-  const kubeVipManaged = loadBalancerServices.filter(isKubeVipService);
-  const egressEnabled = loadBalancerServices.filter(isEgressEnabled);
-
-  // Detect mode from config
-  const mode =
-    kubeVipConfig['bgp_enable'] === 'true'
-      ? 'BGP'
-      : kubeVipConfig['vip_arp'] === 'true'
-      ? 'ARP'
-      : kubeVipPods.length > 0
-      ? 'Unknown'
-      : '—';
-
-  const cpEnabled = kubeVipConfig['cp_enable'] === 'true';
-  const svcEnabled = kubeVipConfig['svc_enable'] === 'true';
-  const controlPlaneVIP = kubeVipConfig['address'] ?? '—';
-
-  // Find leader from leases
-  const cpLease = leases.find(l => l.metadata.name.startsWith('plndr-cp-lock'));
-  const svcLease = leases.find(l => l.metadata.name.startsWith('plndr-svcs-lock'));
-  const leaderNode = cpLease?.spec?.holderIdentity ?? svcLease?.spec?.holderIdentity ?? '—';
-
+function Health({ workload }: { workload: { desired: number; ready: number } }) {
+  const { status, text } = health(workload);
   return (
     <>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '20px',
-        }}
-      >
-        <SectionHeader title="kube-vip — Overview" />
-        <button
-          onClick={refresh}
-          aria-label="Refresh kube-vip data"
-          style={{
-            padding: '6px 16px',
-            backgroundColor: 'transparent',
-            color: 'var(--mui-palette-primary-main, #1976d2)',
-            border: '1px solid var(--mui-palette-primary-main, #1976d2)',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontSize: '13px',
-            fontWeight: 500,
-          }}
-        >
-          Refresh
-        </button>
-      </div>
+      <StatusLabel status={status}>{text}</StatusLabel> {workload.ready} of {workload.desired} ready
+    </>
+  );
+}
 
-      {!kubeVipInstalled && (
-        <SectionBox title="kube-vip Not Detected">
+function Switch({ on }: { on: boolean }) {
+  return <StatusLabel status={on ? 'success' : ''}>{on ? 'On' : 'Off'}</StatusLabel>;
+}
+
+interface InstallationSectionProps {
+  installation: Installation;
+  leases: LeaseInfo[];
+}
+
+function InstallationSection({ installation, leases }: InstallationSectionProps) {
+  const { kind, name, namespace, version, settings, pods } = installation;
+  const leaderOf = (role: string) => leases.find(lease => lease.role === role)?.leader;
+  const controlPlane = settings.isOn('cp_enable');
+  const services = settings.isOn('svc_enable');
+
+  return (
+    <SectionBox title={name ?? `Static pods in ${namespace}`}>
+      <NameValueTable
+        rows={[
+          { name: 'Status', value: <Health workload={installation} /> },
+          {
+            name: 'Runs as',
+            value: name ? (
+              <>
+                {kind} <NamespacedLink route="DaemonSet" namespace={namespace} name={name} /> in{' '}
+                {namespace}
+              </>
+            ) : (
+              kind
+            ),
+          },
+          { name: 'Version', value: version },
+          { name: 'Mode', value: settings.modes.join(', ') || 'None set' },
+          { name: 'Control plane load balancing', value: <Switch on={controlPlane} /> },
+          {
+            name: 'Control plane address',
+            value: settings.controlPlaneAddress ?? '—',
+            hide: !controlPlane,
+          },
+          {
+            name: 'Control plane leader',
+            value: <NodeLink name={leaderOf(CONTROL_PLANE_ROLE)} />,
+            hide: !controlPlane,
+          },
+          { name: 'Service load balancing', value: <Switch on={services} /> },
+          {
+            name: 'Services leader',
+            value: settings.isOn('svc_election') ? (
+              'Elected per Service'
+            ) : (
+              <NodeLink name={leaderOf(SERVICES_ROLE)} />
+            ),
+            hide: !services,
+          },
+        ]}
+      />
+      {pods.length > 0 && <CompactTable columns={POD_COLUMNS} data={pods} />}
+    </SectionBox>
+  );
+}
+
+export default function OverviewPage() {
+  const { installed, installations, cloudProvider, addressPools, services, leases, ...state } =
+    useKubeVipContext();
+  if (state.loading) return <Loader title="Loading kube-vip" />;
+
+  const handled = services.filter(({ notHandled }) => notHandled === null);
+  return (
+    <>
+      <DataErrors errors={state.errors} />
+      {installed === false && <NotInstalled />}
+      {installations.map(installation => (
+        <InstallationSection key={installation.key} installation={installation} leases={leases} />
+      ))}
+      {handled.length > 0 && (
+        <SectionBox title={`Services handled by kube-vip (${handled.length})`}>
+          <CompactTable columns={HANDLED_COLUMNS} data={handled} />
+        </SectionBox>
+      )}
+      {cloudProvider && (
+        <SectionBox title="Cloud provider">
           <NameValueTable
             rows={[
+              { name: 'Status', value: <Health workload={cloudProvider} /> },
               {
-                name: 'Status',
+                name: 'Runs as',
                 value: (
-                  <StatusLabel status="error">
-                    No kube-vip pods found in {KUBE_VIP_NAMESPACE}
-                  </StatusLabel>
+                  <>
+                    Deployment <ObjectLink route="Deployment" object={cloudProvider.deployment} />{' '}
+                    in {cloudProvider.deployment.metadata.namespace}
+                  </>
                 ),
               },
-              {
-                name: 'Install',
-                value: 'See https://kube-vip.io/docs/installation/',
-              },
+              { name: 'Version', value: cloudProvider.version },
+              { name: 'Address pools', value: String(addressPools.pools.length) },
             ]}
           />
         </SectionBox>
-      )}
-
-      {error && (
-        <SectionBox title="Error">
-          <NameValueTable
-            rows={[{ name: 'Status', value: <StatusLabel status="error">{error}</StatusLabel> }]}
-          />
-        </SectionBox>
-      )}
-
-      {kubeVipInstalled && (
-        <>
-          <SectionBox title="Deployment">
-            <NameValueTable
-              rows={[
-                {
-                  name: 'Status',
-                  value: (
-                    <StatusLabel status={readyPods.length > 0 ? 'success' : 'error'}>
-                      {readyPods.length > 0 ? 'Running' : 'Unhealthy'}
-                    </StatusLabel>
-                  ),
-                },
-                { name: 'Mode', value: mode },
-                { name: 'Control Plane HA', value: cpEnabled ? 'Enabled' : 'Disabled' },
-                { name: 'Service LoadBalancer', value: svcEnabled ? 'Enabled' : 'Disabled' },
-                ...(cpEnabled ? [{ name: 'Control Plane VIP', value: controlPlaneVIP }] : []),
-                { name: 'Leader', value: leaderNode },
-                {
-                  name: 'Pods',
-                  value: `${readyPods.length}/${kubeVipPods.length} ready`,
-                },
-                ...(daemonSetStatus
-                  ? [
-                      {
-                        name: 'DaemonSet',
-                        value: `${daemonSetStatus.numberReady ?? 0}/${
-                          daemonSetStatus.desiredNumberScheduled ?? 0
-                        } ready`,
-                      },
-                    ]
-                  : []),
-                ...(cloudProviderPods.length > 0
-                  ? [
-                      {
-                        name: 'Cloud Provider',
-                        value: (
-                          <StatusLabel
-                            status={cloudProviderPods.some(isPodReady) ? 'success' : 'warning'}
-                          >
-                            {cloudProviderPods.length} pod(s)
-                          </StatusLabel>
-                        ),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-          </SectionBox>
-
-          <SectionBox title="Cluster Summary">
-            <NameValueTable
-              rows={[
-                { name: 'Total Nodes', value: String(nodes.length) },
-                { name: 'Control Plane Nodes', value: String(controlPlaneNodes.length) },
-                { name: 'LoadBalancer Services', value: String(loadBalancerServices.length) },
-                { name: 'kube-vip Managed', value: String(kubeVipManaged.length) },
-                ...(egressEnabled.length > 0
-                  ? [
-                      {
-                        name: 'Egress Enabled',
-                        value: String(egressEnabled.length),
-                      },
-                    ]
-                  : []),
-                { name: 'IP Pools', value: String(ipPools.length) },
-                { name: 'Leader Election Leases', value: String(leases.length) },
-              ]}
-            />
-          </SectionBox>
-
-          {ipPools.length > 0 && (
-            <SectionBox title="IP Pools">
-              <SimpleTable
-                columns={[
-                  { label: 'Name', getter: p => p.name },
-                  { label: 'Type', getter: p => p.type.toUpperCase() },
-                  { label: 'Value', getter: p => p.value },
-                  {
-                    label: 'Scope',
-                    getter: p => (p.scope === 'namespace' ? p.namespace ?? '—' : 'Global'),
-                  },
-                ]}
-                data={ipPools}
-              />
-            </SectionBox>
-          )}
-
-          {kubeVipPods.length > 0 && (
-            <SectionBox title="kube-vip Pods">
-              <SimpleTable
-                columns={[
-                  { label: 'Name', getter: p => p.metadata.name },
-                  { label: 'Node', getter: p => p.spec?.nodeName ?? '—' },
-                  {
-                    label: 'Status',
-                    getter: p => (
-                      <StatusLabel status={phaseToStatus(p.status?.phase)}>
-                        {p.status?.phase ?? 'Unknown'}
-                      </StatusLabel>
-                    ),
-                  },
-                  {
-                    label: 'Ready',
-                    getter: p => (isPodReady(p) ? 'Yes' : 'No'),
-                  },
-                  { label: 'Age', getter: p => formatAge(p.metadata.creationTimestamp) },
-                ]}
-                data={kubeVipPods}
-              />
-            </SectionBox>
-          )}
-
-          {loadBalancerServices.length > 0 && (
-            <SectionBox title="LoadBalancer Services">
-              <SimpleTable
-                columns={[
-                  { label: 'Name', getter: s => s.metadata.name },
-                  { label: 'Namespace', getter: s => s.metadata.namespace ?? '—' },
-                  { label: 'VIP', getter: s => getServiceVIPs(s).join(', ') || '—' },
-                  {
-                    label: 'Ports',
-                    getter: s =>
-                      s.spec.ports
-                        ?.map(
-                          (p: { port: number; protocol?: string }) =>
-                            `${p.port}/${p.protocol ?? 'TCP'}`
-                        )
-                        .join(', ') ?? '—',
-                  },
-                  { label: 'Age', getter: s => formatAge(s.metadata.creationTimestamp) },
-                ]}
-                data={loadBalancerServices}
-              />
-            </SectionBox>
-          )}
-        </>
       )}
     </>
   );
