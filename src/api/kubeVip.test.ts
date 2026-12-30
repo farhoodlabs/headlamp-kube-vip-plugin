@@ -9,10 +9,10 @@ import {
   SERVICES_ENV,
 } from '../test/fixtures';
 import { findCloudProvider, findInstallations, health, Installation } from './installations';
-import { imageVersion, labelAddress, normalizeAddress,podState } from './k8s';
+import { imageVersion, labelAddress, normalizeAddress, podState } from './k8s';
 import { describeLeases, leaseNamespaces, rolesOf } from './leases';
 import { parsePools } from './pools';
-import { describeService, UNKNOWN,whyNotHandled } from './services';
+import { describeService, UNKNOWN, whyNotHandled } from './services';
 
 function installationsWith(...envs: Record<string, string>[]): Installation[] {
   return findInstallations(

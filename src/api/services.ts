@@ -1,7 +1,7 @@
 /** Works out which Services kube-vip load-balances, and with which addresses. */
 
 import { Installation } from './installations';
-import { normalizeAddress,Service } from './k8s';
+import { normalizeAddress, Service } from './k8s';
 
 export const ANNOTATION_PREFIX = 'kube-vip.io/';
 export const ANNOTATIONS = {
