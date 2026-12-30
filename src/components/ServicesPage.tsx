@@ -15,7 +15,6 @@ export default function ServicesPage() {
   const relevantErrors = errors.filter(({ resource }) =>
     ['daemonsets', 'pods', 'services'].includes(resource)
   );
-  const listFailed = relevantErrors.some(({ resource }) => resource === 'services');
   const handled = services.filter(({ notHandled }) => notHandled === null);
   const others = services.filter(({ notHandled }) => notHandled !== null);
   const turnedOff = !installations.some(({ settings }) => settings.isOn('svc_enable'));
@@ -24,7 +23,7 @@ export default function ServicesPage() {
     <>
       <DataErrors errors={relevantErrors} />
       {installed === false && <NotInstalled />}
-      {installed && !listFailed && (
+      {installed && (handled.length > 0 || relevantErrors.length === 0) && (
         <SectionBox title={`Services handled by kube-vip (${handled.length})`}>
           {handled.length > 0 ? (
             <FullTable columns={HANDLED_COLUMNS} data={handled} />

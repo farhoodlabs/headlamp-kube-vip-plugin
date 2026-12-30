@@ -4,26 +4,32 @@ import { NameValueTable, SectionBox } from '@kinvolk/headlamp-plugin/lib/CommonC
 import React from 'react';
 import { Service } from '../api/k8s';
 import { useKubeVipInstallations } from '../api/KubeVipDataContext';
-import { describeService, kubeVipAnnotations } from '../api/services';
+import { describeService, kubeVipAnnotations, UNKNOWN } from '../api/services';
 import { NodeLink } from './common/links';
 import { Addresses } from './common/serviceColumns';
 
 export default function ServiceDetailSection({ service }: { service: Service }) {
-  const { installed, installations, loading } = useKubeVipInstallations();
+  const { installations, loading, errors } = useKubeVipInstallations();
   if (loading) return null;
 
-  const info = describeService(service, installed === null ? null : installations);
+  const info = describeService(service, installations, errors.length === 0);
   const annotations = kubeVipAnnotations(service);
   // A Service that has nothing to do with kube-vip is not worth a section.
   if (info.notHandled !== null && annotations.length === 0) return null;
 
+  const handled =
+    info.notHandled === null
+      ? 'Yes'
+      : info.notHandled === UNKNOWN
+      ? UNKNOWN
+      : `No. ${info.notHandled}.`;
   return (
     <SectionBox title="kube-vip">
       <NameValueTable
         rows={[
           {
             name: 'Handled by kube-vip',
-            value: info.notHandled ? `No. ${info.notHandled}.` : 'Yes',
+            value: handled,
           },
           {
             name: 'Address',

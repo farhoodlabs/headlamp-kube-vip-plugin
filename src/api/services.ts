@@ -55,25 +55,27 @@ function whyIgnoredBy({ settings }: Installation, service: Service): string | nu
   return null;
 }
 
+export const UNKNOWN = 'Unknown, because not everything about kube-vip could be loaded';
+
 /**
- * Why no kube-vip installation handles the Service, or null when one does. Pass null for
- * the installations when they could not be loaded.
+ * Why no kube-vip installation handles the Service, or null when one does. `complete`
+ * tells whether these are all installations: if not, one that is missing may handle it.
  */
 export function whyNotHandled(
   service: Service,
-  installations: Installation[] | null
+  installations: Installation[],
+  complete = true
 ): string | null {
   if (service.metadata.annotations?.[ANNOTATIONS.ignore] === 'true') {
     return `Has the annotation ${ANNOTATIONS.ignore}`;
   }
-  if (!installations) return 'Unknown, because the settings of kube-vip could not be loaded';
-  if (installations.length === 0) return 'kube-vip was not found';
   // Where Services are on at all, the reason is more specific.
   const active = installations.filter(({ settings }) => settings.isOn('svc_enable'));
   const reasons = (active.length > 0 ? active : installations).map(installation =>
     whyIgnoredBy(installation, service)
   );
-  return reasons.includes(null) ? null : reasons[0];
+  if (reasons.includes(null)) return null;
+  return complete ? reasons[0] ?? 'kube-vip was not found' : UNKNOWN;
 }
 
 function requestedAddresses({ metadata, spec }: Service): string[] {
@@ -86,14 +88,15 @@ function requestedAddresses({ metadata, spec }: Service): string[] {
 
 export function describeService(
   service: Service,
-  installations: Installation[] | null
+  installations: Installation[],
+  complete = true
 ): LoadBalancerService {
   const assigned = (service.status?.loadBalancer?.ingress ?? []).flatMap(({ ip, hostname }) =>
     ip || hostname ? [ip || hostname!] : []
   );
   return {
     service,
-    notHandled: whyNotHandled(service, installations),
+    notHandled: whyNotHandled(service, installations, complete),
     assigned,
     missing: requestedAddresses(service).filter(address => !assigned.includes(address)),
     host: service.metadata.annotations?.[ANNOTATIONS.host],

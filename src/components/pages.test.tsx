@@ -182,6 +182,17 @@ describe('Services', () => {
     expect(cellsOf('other-class', others)).toContain('Uses the load balancer class example.com/lb');
   });
 
+  it('does not say Services are off when only some of kube-vip could be loaded', async () => {
+    await open(
+      ServicesPage,
+      { ...mixedInstall, [PATHS.services]: controlPlaneOnly[PATHS.services] },
+      { [PATHS.daemonSets]: 403 }
+    );
+    expect(rowValue('daemonsets')).toHaveTextContent(/No permission/);
+    expect(cellsOf('gateway')[3]).toMatch(/^Unknown/);
+    expect(screen.queryByText(/turned off/)).not.toBeInTheDocument();
+  });
+
   it('says when there are no Services', async () => {
     await open(ServicesPage, { ...servicesOnly, [PATHS.services]: [] });
     expect(screen.getByText(/No Service of type LoadBalancer/)).toBeInTheDocument();

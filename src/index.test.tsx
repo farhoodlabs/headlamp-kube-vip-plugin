@@ -82,6 +82,11 @@ describe('section on the Service page', () => {
     expect(await screen.findByText(/^No\. Has the annotation/)).toBeInTheDocument();
   });
 
+  it('does not guess when kube-vip could not be loaded', async () => {
+    renderSection(web, servicesOnly, { [PATHS.daemonSets]: 403, [PATHS.pods()]: 403 });
+    expect(await screen.findByText(/^Unknown, because/)).toBeInTheDocument();
+  });
+
   it('stays away from Services of another load balancer', async () => {
     const { requests } = renderSection(service('gateway'), controlPlaneOnly);
     await waitFor(() => expect(requests).toContain(PATHS.pods()));

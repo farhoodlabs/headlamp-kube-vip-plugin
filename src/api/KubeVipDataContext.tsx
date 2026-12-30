@@ -148,6 +148,7 @@ export function KubeVipDataProvider({ children }: { children: React.ReactNode })
   const resources = K8s.ResourceClasses;
   const kubeVip = useKubeVipInstallations();
   const { installations, installed } = kubeVip;
+  const complete = kubeVip.errors.length === 0;
 
   const deployments = useLoadedList<Deployment>('deployments', resources.Deployment.useList());
   const allServices = useLoadedList<Service>('services', resources.Service.useList());
@@ -168,8 +169,8 @@ export function KubeVipDataProvider({ children }: { children: React.ReactNode })
     () =>
       allServices.items
         .filter(isLoadBalancer)
-        .map(service => describeService(service, installed === null ? null : installations)),
-    [allServices.items, installations, installed]
+        .map(service => describeService(service, installations, complete)),
+    [allServices.items, installations, complete]
   );
 
   const namespaces = useMemo(

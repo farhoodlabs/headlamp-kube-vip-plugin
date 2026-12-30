@@ -110,7 +110,11 @@ describe('whyNotHandled', () => {
 
   it('does not guess when kube-vip is missing or could not be loaded', () => {
     expect(whyNotHandled(plain, [])).toMatch(/not found/);
-    expect(whyNotHandled(plain, null)).toMatch(/Unknown/);
+    expect(whyNotHandled(plain, [], false)).toMatch(/Unknown/);
+    expect(whyNotHandled(plain, installationsWith({ cp_enable: 'true' }), false)).toMatch(
+      /Unknown/
+    );
+    expect(whyNotHandled(plain, installationsWith(services), false)).toBeNull();
   });
 });
 
