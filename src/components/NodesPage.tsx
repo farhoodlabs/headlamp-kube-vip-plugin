@@ -91,6 +91,9 @@ export default function NodesPage() {
         settings.controlPlaneAddress ? [normalizeAddress(settings.controlPlaneAddress)] : []
       )
     );
+    for (const info of services) {
+      if (info.notHandled === null) info.assigned.forEach(address => managed.add(address));
+    }
     return nodes
       .map(node => {
         const { name, labels } = node.metadata;
@@ -102,9 +105,12 @@ export default function NodesPage() {
             l.consumers.flatMap(c => (c.address ? [normalizeAddress(c.address)] : []))
           ),
           ...(labelled && !managed.has(labelled) ? [labelled] : []),
-          ...services
-            .filter(({ notHandled, host }) => notHandled === null && host === name)
-            .flatMap(({ assigned }) => assigned),
+          // vipHost, like a node label, can outlive its election.
+          ...held.flatMap(lock =>
+            lock.consumers.flatMap(consumer =>
+              (consumer.services ?? []).flatMap(info => (info.host === name ? info.assigned : []))
+            )
+          ),
         ];
         return {
           node,

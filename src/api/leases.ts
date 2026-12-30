@@ -15,6 +15,8 @@ interface Consumer {
   installation: string;
   role: string;
   address?: string;
+  /** Services covered by this lock, excluding any with a separate election. */
+  services?: LoadBalancerService[];
 }
 
 export interface LeaseInfo {
@@ -91,12 +93,19 @@ function leaseRoles(installations: Installation[], services: LoadBalancerService
     const mode = electionMode(installation, SERVICES_ROLE);
     if (mode === 'global') {
       const name = settings.get('svc_leasename') || SERVICES_LEASE;
-      add(leaseKey(name, fallback), { installation: key, role: SERVICES_ROLE });
+      const covered = services.filter(
+        ({ service, host }) =>
+          host &&
+          service.metadata.annotations?.[ANNOTATIONS.forceElection] !== 'true' &&
+          whyNotHandled(service, [installation]) === null
+      );
+      add(leaseKey(name, fallback), { installation: key, role: SERVICES_ROLE, services: covered });
     }
     const onDemand =
       settings.isOn('per_service_election_on_demand') && (mode === 'global' || mode === 'none');
     if (mode !== 'per-service' && !onDemand) continue;
-    for (const { service } of services) {
+    for (const info of services) {
+      const { service } = info;
       const { metadata } = service;
       if (onDemand && metadata.annotations?.[ANNOTATIONS.forceElection] !== 'true') continue;
       if (whyNotHandled(service, [installation]) !== null) continue;
@@ -104,6 +113,7 @@ function leaseRoles(installations: Installation[], services: LoadBalancerService
       add(leaseKey(name, metadata.namespace ?? ''), {
         installation: key,
         role: `Service ${objectKey(service)}`,
+        services: [info],
       });
     }
   }

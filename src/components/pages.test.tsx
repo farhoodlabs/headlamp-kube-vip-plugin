@@ -1,3 +1,4 @@
+import { focusManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -347,6 +348,32 @@ describe('ages', () => {
     expect(cellsOf('plndr-cp-lock')[3]).toBe('Expired');
   });
 
+  it('does not expire cached evidence while polling is paused, then rechecks on focus', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = await open(ConfigPage, {
+      ...controlPlaneOnly,
+      [PATHS.leases()]: [lease('plndr-cp-lock', 'node-1', { duration: 5 })],
+    });
+    const polls = () => api.requests.filter(path => path === PATHS.leases()).length;
+    const start = polls();
+    try {
+      focusManager.setFocused(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(90_000);
+      });
+      expect(polls()).toBe(start);
+      expect(cellsOf('plndr-cp-lock')[3]).toBe('node-1');
+      await act(async () => {
+        focusManager.setFocused(true);
+        await vi.advanceTimersByTimeAsync(11_000);
+      });
+      expect(polls()).toBeGreaterThan(start);
+      expect(cellsOf('plndr-cp-lock')[3]).toBe('Expired');
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
   it('keeps the age of each pod when the table is sorted', async () => {
     const pods = (controlPlaneOnly[PATHS.pods()] as Pod[]).filter(({ metadata }) =>
       metadata.name.startsWith('kube-vip')
@@ -409,6 +436,36 @@ describe('leadership and partial reads', () => {
     });
     expect(rowValue('Control plane leader', section('one'))).toHaveTextContent('—');
     expect(rowValue('Control plane leader', section('two'))).toHaveTextContent('node-2');
+  });
+  it('does not confirm an old Service annotation or label after a leader change', async () => {
+    const cluster = structuredClone(servicesOnly);
+    cluster[PATHS.nodes][1].metadata.labels!['kube-vip.io/has-ip'] = '192.0.2.20';
+    cluster[PATHS.leases()] = [lease('plndr-svcs-lock', 'node-1')];
+    await open(NodesPage, cluster);
+    expect(cellsOf('node-2')[6]).toBe('—');
+    expect(cellsOf('node-1')[6]).toBe('—');
+  });
+  it('uses the on-demand lock rather than the global holder to confirm a Service VIP', async () => {
+    const cluster = structuredClone(servicesOnly);
+    cluster[PATHS.daemonSets] = [
+      daemonSet(
+        'kube-vip-ds',
+        kubeVipContainer({ ...SERVICES_ENV, per_service_election_on_demand: 'true' })
+      ),
+    ];
+    cluster[PATHS.services] = [
+      service('web', {
+        addresses: ['192.0.2.20'],
+        annotations: {
+          'kube-vip.io/forcePerServiceElection': 'true',
+          'kube-vip.io/vipHost': 'node-1',
+        },
+      }),
+    ];
+    cluster[PATHS.leases('apps')] = [lease('kubevip-web', 'node-1', { namespace: 'apps' })];
+    await open(NodesPage, cluster);
+    expect(cellsOf('node-1').slice(5, 7)).toEqual(['Service apps/web', '192.0.2.20']);
+    expect(cellsOf('node-2').slice(5, 7)).toEqual(['Services', '—']);
   });
   it('ignores a stale label after a renewal stops', async () => {
     const stale = structuredClone(controlPlaneOnly);

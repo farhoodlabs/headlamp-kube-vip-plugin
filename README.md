@@ -19,6 +19,8 @@ A **kube-vip** section in the sidebar:
 
 Headlamp's own page of a LoadBalancer Service gets a **kube-vip** section, if kube-vip handles the Service or it has `kube-vip.io/` annotations.
 
+Services displays the `kube-vip.io/vipHost` annotation as recorded. For a managed Service VIP, Nodes requires a current Kubernetes Lease that agrees with the annotation. During a transfer, overdue renewal or missing Lease read, the address can temporarily be absent from Nodes.
+
 Page content and the Service detail panel use Headlamp’s language setting. Spanish is available, with English as the fallback.
 
 ## Requirements
