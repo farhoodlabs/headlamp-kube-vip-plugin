@@ -1,7 +1,6 @@
 /** Configuration: kube-vip's settings, the cloud provider's address pools and the leases. */
 
 import {
-  DateLabel,
   Loader,
   NameValueTable,
   SectionBox,
@@ -15,7 +14,7 @@ import { Setting } from '../api/settings';
 import DataErrors from './common/DataErrors';
 import { NamespacedLink, NodeLink, ObjectLink } from './common/links';
 import NotInstalled from './common/NotInstalled';
-import { Column, CompactTable } from './common/tables';
+import { Column, CompactTable, Since } from './common/tables';
 
 function settingValue({ value, source }: Setting): React.ReactNode {
   if (value === undefined) return source;
@@ -53,7 +52,7 @@ const LEASE_COLUMNS: Column<LeaseInfo>[] = [
     label: 'Renewed',
     value: ({ lease }) => -new Date(lease.spec?.renewTime ?? 0).getTime(),
     render: ({ lease }) =>
-      lease.spec?.renewTime ? <DateLabel date={lease.spec.renewTime} format="mini" /> : 'Never',
+      lease.spec?.renewTime ? <Since date={lease.spec.renewTime} /> : 'Never',
     width: 'min-content',
   },
 ];
